@@ -58,3 +58,6 @@ __pycache__/
 
 # fal-generate 的本機設定(存檔路徑、上次輸出), 只留本機
 /skills/fal-generate/config.json
+
+# standpower 安裝包(start.exe)裝進來的 skill, 原始碼在 lobby-agent-client, 只留本機
+/skills/standpower/
