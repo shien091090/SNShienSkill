@@ -1,6 +1,6 @@
 ---
 name: game-studio-lab
-description: 遊戲玩法驗證流水線(LangGraph), 一次做多款試玩版、試玩後訪談、累積「機制 → 體驗」假設、打磨後發布到 PVD計畫網站。使用者想把遊戲點子做成多款試玩來比較、要邊試玩邊給回饋迭代、要驗證一個遊戲玩法、要發布遊戲到 PVD 網站, 或輸入 /game-studio-lab、提到 game-studio-lab、指向一個含 .lab/ 的專案資料夾時使用。相近說法如「做個小遊戲試試」「用 lab 流程做這個玩法」「繼續上次的遊戲」「我玩過了給回饋」。
+description: 遊戲玩法驗證流水線(LangGraph), 一次做多款試玩版、試玩後訪談、累積「機制 → 體驗」假設、打磨後發布到 PVD計畫網站。使用者想把遊戲點子做成多款試玩來比較、要邊試玩邊給回饋迭代、要驗證一個遊戲玩法、要把打磨好的遊戲換成生圖的正式美術(垂直切片)、要發布遊戲到 PVD 網站, 或輸入 /game-studio-lab、提到 game-studio-lab、指向一個含 .lab/ 的專案資料夾時使用。相近說法如「做個小遊戲試試」「用 lab 流程做這個玩法」「繼續上次的遊戲」「我玩過了給回饋」「做垂直切片」「換成正式美術」「換成生圖素材」。
 ---
 
 # game-studio-lab
@@ -33,7 +33,7 @@ cd ~/.claude/skills/game-studio-lab && .venv/Scripts/python -m lab <子指令> .
 
 - `.venv` 不存在(新機器)→ 先 `python -m venv .venv && .venv/Scripts/python -m pip install -r requirements.txt`
 - `start` / `resume` 一輪要跑幾十分鐘: **一律用 Bash 的 run_in_background 執行**, 完成時會收到通知, 不要輪詢。等待期間告訴使用者大概要等多久即可
-- stdout 最後一行是狀態 JSON, `status` 可能是: `waiting_feedback`、`build_failed`、`waiting_visual_list`、`waiting_visual_pick`、`waiting_release_pick`、`done`、`error`、`paused`; `warnings` 非空(例如 push 失敗)要原文轉告使用者
+- stdout 最後一行是狀態 JSON, `status` 可能是: `waiting_feedback`、`build_failed`、`waiting_visual_list`、`waiting_visual_pick`、`waiting_release_pick`、垂直切片的 `waiting_slice_*`(見「垂直切片」段)、`done`、`error`、`paused`; `warnings` 非空(例如 push 失敗)要原文轉告使用者
 
 ## 開場
 
@@ -68,7 +68,7 @@ cd ~/.claude/skills/game-studio-lab && .venv/Scripts/python -m lab <子指令> .
 | 深掘 | 再深掘一輪 | 進打磨(先跑一次視覺設計, 見下) | — | 結束 |
 | 打磨 | 再打磨一輪 | — | 退回深掘 / 探索 | 結束 |
 
-打磨另有 `release`(發布, 見下方「發布」), 訪談最後問「再打磨、退回、結束, 還是發布」。
+打磨另有 `release`(發布, 見下方「發布」)與 `slice`(進垂直切片, 見下方「垂直切片」), 訪談最後問「再打磨、退回、結束、發布, 還是進垂直切片」。進垂直切片後就不再回打磨。
 
 打磨階段固定在 `<專案>/polish/` 迭代(round_dir 永遠是 `polish`), 進入打磨後探索 / 深掘的資料夾會被流程刪除(git 有紀錄)。因為每輪共用同一個資料夾, 打磨第 N 輪(N ≥ 2)的回饋檔改叫 `feedback-N.md`, 免得蓋掉前幾輪的回饋。
 
@@ -90,6 +90,36 @@ cd ~/.claude/skills/game-studio-lab && .venv/Scripts/python -m lab <子指令> .
   - 經驗文件很大(art-lessons 上百 KB), 在主對話讀會擠掉訪談要用的 context, 所以交給背景子代理做, 你同時讓使用者去試玩。交代子代理: 收件匣與目標檔路徑、先讀目標檔開頭的收錄規則、用搜尋找同類條目不整份讀、提案涉及改 `prompts/` 或 agent 定義的只回報不改、`~/.claude` 工作區常有不相干的修改所以只 `git add` 改到的經驗文件、讀 commit 規範後 commit 並 push、回報每條的處置
   - 改到本 skill 的檔案時 commit 會被 skill-audit 關卡擋下(子代理不能代使用者挑項目): 由你跑 `skill-gate:skill-audit`, 讓使用者挑完、照擋下訊息蓋章後再 commit
 - **規格同步**: RD(含修 bug)不改 spec.md。回報裡若列出「規格要同步的內容」(例: 修 bug 加了關卡物件), 由你照它更新 `<round_dir>/<款>/spec.md`, 讓下一輪設計讀到的是實際狀態
+
+### 垂直切片: 換成生圖的正式美術
+
+打磨停點 `resume <專案> --choice slice`(不必帶回饋檔)。程式畫的美術品質有天花板, 這一段把遊戲換成 codex 生圖的素材, 成為正式版美術; 之後要加新要素一律在這裡做(加內容)。設計見 `docs/2026-12-03-vertical-slice-stage-design.md`。資料全在 `<專案>/slice/`, 遊戲在 `slice/game/game/`。
+
+- 前置條件: 進垂直切片前先跑 `codex --version` 確認可執行; 找不到就請使用者安裝 Codex CLI(或用環境變數 `LAB_CODEX` 指定路徑)。生圖報錯原文是登入或授權問題時, 請使用者執行 `! codex login` 後 `resume <專案>`
+- 生圖由流程呼叫 `codex exec`(內建生圖, 用使用者的 Codex 額度), 每張要幾分鐘, 會並行數張(預設並行數與逾時見 `lab/codex.py`, 環境變數 `LAB_CODEX_PARALLEL`、`LAB_CODEX_TIMEOUT` 調整); 每次背景執行, 先估「這步大概要生幾張」告訴使用者
+- 每個停點的 `options_page` 是單檔 HTML(圖片已內嵌), 用 Artifact 發布給使用者看(同一頁重產時用同一個檔路徑重新發布, 網址不變); 使用者的回覆寫成 `slice/pick-<步驟>.md`, 格式「代號: 方案[, 附註]」(同視覺設計)
+- 所有 resume 都背景執行
+
+| 停點 | 給使用者看 | `--choice` |
+|---|---|---|
+| `waiting_slice_mockup` | 3 個示意圖方案(每方案含所有主場景, 照實際畫面重繪、不含 HUD) | `pick`(`mockup: B`)/ `redo`(`mockup: 意見`) |
+| `waiting_slice_elements` | 目前示意圖 + 拆出的元素 | `confirm`(都滿意, 不帶檔)/ `replace`(每行「代號: 想換成什麼」) |
+| `waiting_slice_element_pick` | 每個要換的元素 3 個方案 | `pick`(每個都要選)/ `redo`(只列要重做的) |
+| `waiting_slice_hud` | 3 個 HUD 方案(生圖或程式畫, 疊在示意圖上) | `pick`(`hud: A`)/ `redo` |
+| `waiting_slice_assets` | `assets` 素材清單(開頭有總數與保留程式繪製的項目) | `confirm`(不帶檔) |
+| `waiting_slice_asset_pick` | 「多」方案素材各 3 個 | `pick` / `redo` |
+| `waiting_slice_anims` | `anims` 動態清單 | `confirm`(不帶檔) |
+| `waiting_slice_anim_pick` | 序列圖動態各 3 個方案(自動播放) | `pick` / `redo` |
+
+- `waiting_slice_elements` 選 `replace` 後: 換元素方案 → 挑 → codex 把新元素編進示意圖 → 回到同一停點給使用者看合成結果, 可再換別的, 都滿意才 `confirm`
+- `waiting_slice_assets` / `waiting_slice_anims`: 用白話列給使用者(總數、哪些是「多」、哪些維持程式畫; 動態每項的做法與影格), 說明生圖成本(素材每張約一次生圖, 「多」是三次)。使用者要改「方案: 多 / 單」「做法」或增刪就**直接改那份 md**(格式見檔內), 再 `confirm`
+- 試玩停點(`waiting_feedback`, `stage` 是 `slice`, 看 `slice_step`): 訪談只問美術呈現, 照 `references/interview-slice.md`。可選:
+  - `slice_step` = `assets`(剛換上素材, 動態是簡單位移): `next`(進動態)/ `adjust` / `fix` / `end`
+  - `anim`、`content`(動態換上或加內容之後): `content`(加內容)/ `adjust` / `fix` / `release` / `end`
+  - `adjust`: 回饋檔每行「素材或動態代號: 意見」, 只重產那幾張換掉, 不經 RD, 回到同一停點
+  - `content`: 把使用者要加的內容原文寫成 `slice/content-<n>.md` 交出去; 流程會設計 → 停在新素材清單 → 新動態清單 → 挑方案 → RD 實作 → 試玩
+  - `release`: 發布資訊檔放 `slice/release-info.md`, 其他照「發布」段; 發布素材會改用生圖素材排版
+- 垂直切片不跑檢討假設, 不動 `hypotheses.md`
 
 ### 發布: 產出網站用的遊戲與素材
 

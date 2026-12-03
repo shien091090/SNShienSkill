@@ -1,0 +1,156 @@
+"""生圖執行器: 起無頭 `codex exec`, 用它內建的 image_gen 工具產一張圖, 存到指定路徑。
+
+小試結論(docs/2026-12-03-vertical-slice-stage-design.md): 不需要 OPENAI_API_KEY; 參考圖用 -i 附上,
+prompt 走 stdin(-i 吃多個值, prompt 放在它後面會被當成圖檔路徑)。透明背景是生圖工具直接產生的真 alpha。
+"""
+import datetime
+import json
+import os
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from PIL import Image
+
+TIMEOUT_SEC = int(os.environ.get("LAB_CODEX_TIMEOUT", "900"))
+
+WRAPPER = """Use your built-in image generation tool (image_gen) to create exactly ONE image. Do not draw it with code, SVG or scripts.
+{refs}
+{transparent}
+=== IMAGE REQUEST ===
+{prompt}
+=== END ===
+
+After the image is generated, copy the generated PNG file to this exact path (overwrite if it exists):
+{out}
+Do not create or modify any other files. Reply with the saved path only."""
+
+TRANSPARENT = ("The output MUST have a real transparent background (alpha channel): only the subject, no backdrop, "
+               "no ground, no cast shadow, no checkerboard pattern, small empty margin around the subject.")
+OPAQUE = "The output is a full opaque image (no transparency)."
+
+
+class CodexError(Exception):
+    pass
+
+
+def find_codex() -> str:
+    exe = os.environ.get("LAB_CODEX") or shutil.which("codex")
+    if not exe:
+        raise CodexError("找不到 codex 指令(可用環境變數 LAB_CODEX 指定路徑)")
+    return exe
+
+
+def wrap_prompt(prompt: str, refs: list, out: Path, transparent: bool) -> str:
+    ref_text = ("Attached reference images, in order: " + "; ".join(f"image {i} = {Path(r).name}" for i, r in enumerate(refs, 1))
+                if refs else "No reference images.")
+    return WRAPPER.format(refs=ref_text, transparent=TRANSPARENT if transparent else OPAQUE,
+                          prompt=prompt.strip(), out=str(Path(out).resolve()))
+
+
+def is_transparent(path: Path) -> bool:
+    """四角都是透明才算: 生圖工具偶爾會畫出假棋盤格或白底。"""
+    im = Image.open(path)
+    if im.mode not in ("RGBA", "LA", "P"):
+        return False
+    a = im.convert("RGBA").getchannel("A")
+    w, h = a.size
+    return all(a.getpixel(p) < 16 for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)))
+
+
+def check_output(out: Path, transparent: bool) -> None:
+    if not out.exists():
+        raise CodexError(f"codex 沒有產出 {out.name}")
+    try:
+        Image.open(out).verify()
+    except Exception as e:  # noqa: BLE001
+        raise CodexError(f"{out.name} 不是有效的圖檔: {e}") from e
+    if transparent and not is_transparent(out):
+        raise CodexError(f"{out.name} 要透明背景, 但四角不是透明的")
+
+
+class CodexRunner:
+    def image(self, prompt: str, refs: list, out: Path, transparent: bool, logs: Path) -> None:
+        out = Path(out).resolve()
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(out.stem + ".tmp.png")   # 先寫暫存檔: 當掉時不會留下半張圖被當成完成
+        tmp.unlink(missing_ok=True)
+        cmd = [find_codex(), "exec", "--skip-git-repo-check", "-s", "workspace-write", "-C", str(out.parent)]
+        for r in refs:
+            cmd += ["-i", str(Path(r).resolve())]
+        cmd.append("-")
+        text = wrap_prompt(prompt, refs, tmp, transparent)
+        logs.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        log = logs / f"{stamp}-codex-{out.parent.name}-{out.stem}.json"
+        try:
+            r = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", timeout=TIMEOUT_SEC)
+        except subprocess.TimeoutExpired as e:
+            raise CodexError(f"{out.name} 生圖逾時({TIMEOUT_SEC} 秒)") from e
+        log.write_text(json.dumps({"cmd": cmd, "prompt": text, "returncode": r.returncode,
+                                   "stdout": r.stdout[-20000:], "stderr": r.stderr[-20000:]},
+                                  ensure_ascii=False, indent=1), encoding="utf-8")
+        if r.returncode != 0:
+            raise CodexError(f"{out.name} 生圖失敗(exit {r.returncode}), 紀錄在 {log}: {r.stderr.strip()[-600:]}")
+        check_output(tmp, transparent)
+        os.replace(tmp, out)
+
+
+class FakeCodex:
+    """測試用: 不呼叫 codex, 寫一張指定透明度的小圖。fail_once: 這些檔名第一次直接拋錯。"""
+
+    def __init__(self, fail_once=None, size=(96, 64)):
+        self.fail_once = set(fail_once or ())
+        self.size = size
+        self.calls = []
+
+    def image(self, prompt, refs, out, transparent, logs):
+        out = Path(out)
+        self.calls.append((out.name, [Path(r).name for r in refs], transparent, prompt))
+        if out.name in self.fail_once:
+            self.fail_once.discard(out.name)
+            raise CodexError(f"假的 codex 當掉: {out.name}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        w, h = self.size
+        im = Image.new("RGBA", (w, h), (0, 0, 0, 0) if transparent else (90, 140, 200, 255))
+        k = sum(out.name.encode()) % 200   # 每個檔名顏色不同: 測「換掉 / 沒換」要分得出來
+        for x in range(w // 4, w * 3 // 4):
+            for y in range(h // 4, h * 3 // 4):
+                im.putpixel((x, y), (k, 120, 60, 255))
+        im.save(out)
+
+
+def run_jobs(codex, jobs: list[dict], logs: Path) -> None:
+    """jobs: [{"prompt", "refs", "out", "transparent"}]; 已存在的輸出跳過(中斷接續不重產)。
+    LAB_CODEX_PARALLEL 張同時跑; 某張失敗時其他照樣跑完, 最後才報第一個錯。"""
+    todo = [j for j in jobs if not Path(j["out"]).exists()]
+    if not todo:
+        return
+    workers = max(1, int(os.environ.get("LAB_CODEX_PARALLEL", "3") or 1))
+
+    def one(j):
+        codex.image(j["prompt"], j.get("refs") or [], Path(j["out"]), bool(j.get("transparent")), logs)
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(one, j) for j in todo]
+    errors = [f.exception() for f in futures if f.exception()]
+    if errors:
+        raise CodexError(f"{len(errors)} 張圖沒產出; 第一個錯誤: {errors[0]}")
+
+
+def fit_asset(src: Path, dest: Path, size: tuple[int, int] | None, scale: float = 2.0) -> tuple[int, int]:
+    """素材定案: 透明圖裁掉透明邊, 等比縮到不超過遊戲尺寸 × scale(不放大)。回傳輸出尺寸。"""
+    im = Image.open(src).convert("RGBA")
+    bbox = im.getchannel("A").getbbox()
+    if bbox and bbox != (0, 0, *im.size):
+        im = im.crop(bbox)
+    if size:
+        limit = (max(1, int(size[0] * scale)), max(1, int(size[1] * scale)))
+        k = min(limit[0] / im.width, limit[1] / im.height, 1.0)
+        if k < 1.0:
+            im = im.resize((max(1, round(im.width * k)), max(1, round(im.height * k))), Image.LANCZOS)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    im.save(dest, optimize=True)
+    return im.size

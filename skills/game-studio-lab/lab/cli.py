@@ -22,6 +22,8 @@ from lab.graph import Deps, build_graph, round_label
 from lab.release import parse_release_info, parse_release_pick
 from lab.release_graph import build_release_graph
 from lab.state import STAGE_NAMES
+from lab.slice import parse_anims, parse_assets, parse_elements as parse_slice_elements, parse_notes, parse_scenes
+from lab.slice_graph import SLICE_DIR
 from lab.visual import parse_elements, parse_visual_pick
 from lab.visual_graph import VISUAL_DIR
 
@@ -32,8 +34,29 @@ CFG = {"configurable": {"thread_id": "main"},
 FEEDBACK_CHOICES = {
     "explore": {"continue", "next", "end", "fix"},
     "deepen": {"continue", "next", "end", "fix"},
-    "polish": {"continue", "end", "fix", "back-deepen", "back-explore", "release"},
+    "polish": {"continue", "end", "fix", "back-deepen", "back-explore", "release", "slice"},
 }
+# 垂直切片的試玩停點: 換素材後先定動態(next); 動態換上後可加內容或發布
+SLICE_FEEDBACK_CHOICES = {"assets": {"next", "adjust", "fix", "end"},
+                          "anim": {"content", "adjust", "fix", "release", "end"},
+                          "content": {"content", "adjust", "fix", "release", "end"}}
+# 垂直切片各停點: 停點種類 → (狀態 JSON 要帶的欄位, 可選的 choice)
+SLICE_STOPS = {
+    "waiting_slice_mockup": (("options_page",), {"pick", "redo"}),
+    "waiting_slice_elements": (("options_page", "elements"), {"confirm", "replace"}),
+    "waiting_slice_element_pick": (("options_page",), {"pick", "redo"}),
+    "waiting_slice_hud": (("options_page",), {"pick", "redo"}),
+    "waiting_slice_assets": (("assets", "batch"), {"confirm"}),
+    "waiting_slice_asset_pick": (("options_page",), {"pick", "redo"}),
+    "waiting_slice_anims": (("anims", "batch"), {"confirm"}),
+    "waiting_slice_anim_pick": (("options_page",), {"pick", "redo"}),
+}
+
+
+def feedback_choices(v: dict) -> set:
+    if v["stage"] == "slice":
+        return SLICE_FEEDBACK_CHOICES[v.get("slice_step") or "assets"]
+    return FEEDBACK_CHOICES[v["stage"]]
 FAILED_CHOICES = {"retry", "skip"}
 PICK_CHOICES = {"pick", "redo"}
 VISUAL_LIST_CHOICES = {"confirm"}
@@ -44,8 +67,9 @@ RELEASE_CFG = {"configurable": {"thread_id": "release"}}
 def make_deps() -> Deps:
     if os.environ.get("LAB_FAKE_CLAUDE") == "1":
         from lab.fake import FakeRunner
+        from lab.codex import FakeCodex
         from lab.renderer import FakeRenderer
-        return Deps(FakeRunner(), NodeChecker(), FakeRenderer())
+        return Deps(FakeRunner(), NodeChecker(), FakeRenderer(), FakeCodex())
     from lab.runner import ClaudeRunner
     return Deps(ClaudeRunner(), NodeChecker())
 
@@ -78,7 +102,13 @@ def report(project: Path, snap, error: str | None = None, warnings: list | None 
         out["status"] = v["kind"]
         if v["kind"] == "waiting_feedback":
             out["games"] = v["games"]
-            out["allowed_choices"] = sorted(FEEDBACK_CHOICES[v["stage"]])
+            out["allowed_choices"] = sorted(feedback_choices(v))
+            if v["stage"] == "slice":
+                out["slice_step"] = v.get("slice_step")
+        elif v["kind"] in SLICE_STOPS:
+            fields, choices = SLICE_STOPS[v["kind"]]
+            out.update({f: v[f] for f in fields})
+            out["allowed_choices"] = sorted(choices)
         elif v["kind"] == "waiting_release_pick":
             out["options_page"] = v["options_page"]
             out["allowed_choices"] = sorted(PICK_CHOICES)
@@ -102,6 +132,9 @@ def commit_message(project: Path, before: dict, after: dict, status: str, choice
     name = project.name
     if status == "error":
         return f"[other] [{name}] 流程中途停止, 保留目前進度"
+    slice_msg = slice_commit(before, after, status, choice, stop_kind)
+    if slice_msg:
+        return f"[feat] [{name}] {slice_msg}"
     if stop_kind == "waiting_visual_list":
         return f"[feat] [{name}] 視覺設計產出方案"
     if stop_kind == "waiting_visual_pick" and choice == "redo":
@@ -139,6 +172,96 @@ def commit_message(project: Path, before: dict, after: dict, status: str, choice
     prefix = "[feat]" if new_round or choice in FAILED_CHOICES else "[docs]"
     body = parts[0] if len(parts) == 1 else " ".join(f"{i}.{p}" for i, p in enumerate(parts, 1))
     return f"{prefix} [{name}] {body}"
+
+
+SLICE_STATUS_MSG = {
+    "waiting_slice_mockup": "垂直切片產出示意圖方案",
+    "waiting_slice_element_pick": "垂直切片產出換元素方案",
+    "waiting_slice_hud": "垂直切片產出HUD方案",
+    "waiting_slice_assets": "垂直切片列出素材清單",
+    "waiting_slice_asset_pick": "垂直切片產出素材方案",
+    "waiting_slice_anims": "垂直切片列出動態清單",
+    "waiting_slice_anim_pick": "垂直切片產出動態方案",
+}
+
+
+def slice_commit(before: dict, after: dict, status: str, choice: str | None, stop_kind: str | None) -> str | None:
+    """垂直切片的 commit 訊息; 不是垂直切片的動作回 None。修 bug 與發布走原本的訊息。"""
+    in_slice = (stop_kind or "").startswith("waiting_slice") or status.startswith("waiting_slice") or (
+        before.get("stage") == "slice" and choice in (None, "next", "adjust", "content", "end"))
+    if not in_slice or choice in ("fix", "release"):
+        return None
+    if status == "error":
+        return None
+    if stop_kind == "waiting_slice_element_pick" and choice == "pick":
+        return "垂直切片換元素並更新示意圖"
+    if stop_kind == "waiting_slice_mockup" and choice == "pick":
+        return "垂直切片定案示意圖並拆出元素"
+    if stop_kind == "waiting_slice_hud" and choice == "pick":
+        return "垂直切片定案HUD並列出素材清單"
+    if choice == "adjust":
+        return "垂直切片依試玩回饋重產素材"
+    if choice == "content" and status == "waiting_slice_assets":
+        return "垂直切片加內容設計完成"
+    if choice == "end":
+        return "垂直切片結束"
+    if status == "waiting_feedback":
+        return {"assets": "垂直切片換上新素材", "anim": "垂直切片換上動態",
+                "content": "垂直切片加內容完成"}.get(after.get("slice_step") or "", "垂直切片接續中斷的流程")
+    return SLICE_STATUS_MSG.get(status, "垂直切片接續中斷的流程")
+
+
+def slice_codes(project: Path, kind: str, values: dict) -> list[str]:
+    """各挑選停點可用的代號, 給 resume 前驗證挑選檔。"""
+    sd = project / SLICE_DIR
+
+    def read(name):
+        return (sd / name).read_text(encoding="utf-8")
+
+    batch = values.get("slice_batch", 1)
+    if kind == "waiting_slice_mockup":
+        return ["mockup"]
+    if kind == "waiting_slice_hud":
+        return ["hud"]
+    if kind == "waiting_slice_element_pick":
+        return list(values.get("slice_pending") or {})
+    if kind == "waiting_slice_elements":
+        scenes = [s["code"] for s in parse_scenes(read("shots/scenes.md"))]
+        return [e["code"] for e in parse_slice_elements(read("elements.md"), scenes)]
+    assets = parse_assets(read("assets.md"))
+    if kind == "waiting_slice_asset_pick":
+        return [a["code"] for a in assets if a["batch"] == batch and a["plan"] == "multi"]
+    anims = parse_anims(read("anims.md"), [a["code"] for a in assets]) if (sd / "anims.md").exists() else []
+    if kind == "waiting_slice_anim_pick":
+        return [a["code"] for a in anims if a["batch"] == batch and a["way"] == "sheet"]
+    # 試玩停點的 adjust: 已經放進遊戲的素材與序列圖
+    game_assets = sd / "game" / "game" / "assets"
+    return [c for c in [a["code"] for a in assets] + [a["code"] for a in anims if a["way"] == "sheet"]
+            if (game_assets / f"{c}.png").exists()]
+
+
+def check_slice_answer(project: Path, kind: str, args, values: dict) -> None:
+    _, choices = SLICE_STOPS[kind]
+    if args.choice not in choices:
+        raise SetupError(f"停在 {kind}, 只能選: {', '.join(sorted(choices))}")
+    try:
+        if kind == "waiting_slice_assets":
+            parse_assets((project / SLICE_DIR / "assets.md").read_text(encoding="utf-8"))
+            return
+        if kind == "waiting_slice_anims":
+            if (project / SLICE_DIR / "anims.md").exists():
+                codes = [a["code"] for a in parse_assets((project / SLICE_DIR / "assets.md").read_text(encoding="utf-8"))]
+                parse_anims((project / SLICE_DIR / "anims.md").read_text(encoding="utf-8"), codes)
+            return
+        if args.choice == "confirm":
+            return
+        codes = slice_codes(project, kind, values)
+    except (ValueError, FileNotFoundError) as e:
+        raise SetupError(f"清單格式不對: {e}") from e
+    if args.choice == "replace":
+        check_user_file(args.feedback, lambda t: parse_notes(t, codes))
+    else:
+        check_user_file(args.feedback, lambda t: parse_visual_pick(t, codes, redo=args.choice == "redo"))
 
 
 def run(project: Path, inp, choice: str | None = None, release: bool = False) -> dict:
@@ -214,9 +337,18 @@ def cmd_resume(args) -> dict:
     if not args.choice:
         raise SetupError(f"目前停在 {v['kind']}, 需要 --choice")
     if v["kind"] == "waiting_feedback":
-        allowed = FEEDBACK_CHOICES[v["stage"]]
+        allowed = feedback_choices(v)
         if args.choice not in allowed:
-            raise SetupError(f"{STAGE_NAMES[v['stage']]}階段只能選: {', '.join(sorted(allowed))}")
+            raise SetupError(f"{STAGE_NAMES[v['stage']]}階段這裡只能選: {', '.join(sorted(allowed))}")
+        if not args.feedback and (args.choice == "slice" or (v["stage"] == "slice" and args.choice in ("next", "end"))):
+            # 進垂直切片、垂直切片往下一步或結束不需要回饋檔
+            args.feedback = str(project / v["round_dir"] / "game" / "spec.md")
+        if args.choice == "adjust":
+            try:
+                codes = slice_codes(project, "waiting_feedback", snap.values or {})
+            except (ValueError, FileNotFoundError) as e:
+                raise SetupError(f"清單格式不對: {e}") from e
+            check_user_file(args.feedback, lambda t: parse_notes(t, codes))
         if not args.feedback or not Path(args.feedback).exists():
             raise SetupError("需要 --feedback 指向已寫好的回饋檔(fix 時是 bug 清單)")
         if args.choice == "fix" and args.target not in [g["id"] for g in v["games"]]:
@@ -225,6 +357,8 @@ def cmd_resume(args) -> dict:
             check_user_file(args.feedback, parse_release_info)
     elif v["kind"] == "waiting_release_pick":
         check_pick(args)
+    elif v["kind"] in SLICE_STOPS:
+        check_slice_answer(project, v["kind"], args, snap.values or {})
     elif v["kind"] == "waiting_visual_list":
         if args.choice not in VISUAL_LIST_CHOICES:
             raise SetupError("停在確認視覺元素清單, 只能選 confirm(依使用者意見改好 visual/elements.md 後)")

@@ -52,8 +52,14 @@ def build_release_graph(deps, checkpointer=None):
         project, src, release = paths(s)
         info = parse_release_info(Path(s["feedback"]).read_text(encoding="utf-8"))
         logs = project / "telemetry.md" if s.get("standalone") else project / "polish" / "logs"
+        # 垂直切片的遊戲已換成生圖素材: 發布圖示 / 橫幅改用這些圖排版(見 prompts/release-art.md)
+        slice_note = (f"這款遊戲已做過垂直切片, 美術是生圖素材: `{release}/game/assets/`(清單 manifest.js)與定案示意圖 "
+                      f"`{project}/slice/mockup/current-*.png`。繪製頁**改用這些圖排版**(用 `new Image()` 以相對路徑載入, "
+                      "例 `../game/assets/<代號>.png`、`../../slice/mockup/current-<場景>.png`, 全部 onload 後才畫), "
+                      "不要用 art.js 的程式畫法重畫角色。"
+                      if s.get("round_dir") == "slice" else "無(照下方規則用 art.js 畫)")
         return {"project": str(project), "stage": "release", "release_dir": str(release), "src_dir": str(src),
-                "logs": str(logs), **info}
+                "logs": str(logs), "slice_note": slice_note, **info}
 
     def game(s: ReleaseState):
         project, src, release = paths(s)

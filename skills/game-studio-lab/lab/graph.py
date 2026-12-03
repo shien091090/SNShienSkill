@@ -61,6 +61,12 @@ class Deps:
     runner: object   # .run(kind, ctx) -> str
     checker: object  # .check(game_dir, stage) -> {"ok", "errors"}
     renderer: object = None  # .render(html, out_png, (w, h)); None 時發布用本機 Chrome
+    codex: object = None     # .image(prompt, refs, out, transparent, logs); None 時用本機 codex(垂直切片生圖)
+
+
+def check_stage(stage: str) -> str:
+    """接合腳本只分探索 / 深掘 / 打磨; 垂直切片的遊戲照打磨的規則檢查。"""
+    return "polish" if stage == "slice" else stage
 
 
 def round_label(stage: str, rounds: dict) -> str:
@@ -156,6 +162,7 @@ def build_game_graph(deps: Deps):
 def build_graph(deps: Deps, checkpointer=None):
     from lab.release_graph import build_release_graph  # 發布 / 視覺設計子圖反過來用到本檔的 LabError
     from lab.visual_graph import VISUAL_DIR, add_visual_nodes
+    from lab.slice_graph import SLICE_INTERVIEW_GOTO, add_slice_nodes
     game_graph = build_game_graph(deps)
 
     def project_of(s) -> Path:
@@ -231,9 +238,13 @@ def build_graph(deps: Deps, checkpointer=None):
             "kind": "waiting_feedback", "stage": s["stage"], "round_dir": s["round_dir"],
             "games": [{"id": g, "index_html": str(project / s["round_dir"] / g / "game" / "index.html")}
                       for g in s["games"]],
+            **({"slice_step": s.get("slice_step") or "assets"} if s["stage"] == "slice" else {}),
         })
         update = {"choice": ans["choice"], "feedback": ans.get("feedback", ""), "target": ans.get("target", "")}
-        goto = {"fix": "bugfix", "release": "release"}.get(ans["choice"], "review")
+        goto = {"fix": "bugfix", "release": "release", "slice": "slice_setup"}.get(ans["choice"])
+        if goto is None:
+            # 垂直切片不跑檢討假設: 其他選擇各自接到垂直切片的節點
+            goto = SLICE_INTERVIEW_GOTO[ans["choice"]] if s["stage"] == "slice" else "review"
         return Command(goto=goto, update=update)
 
     def bugfix(s: LabState):
@@ -243,7 +254,7 @@ def build_graph(deps: Deps, checkpointer=None):
                 "game": game, "game_dir": str(gdir)}
         deps.runner.run("bugfix", {**base, "bugs": s["feedback"]})
         for attempt in range(2):
-            result = deps.checker.check(gdir / "game", s["stage"])
+            result = deps.checker.check(gdir / "game", check_stage(s["stage"]))
             (gdir / "check-report.json").write_text(json.dumps(result, ensure_ascii=False, indent=1),
                                                     encoding="utf-8")
             if result["ok"]:
@@ -294,6 +305,7 @@ def build_graph(deps: Deps, checkpointer=None):
     # 發布不跑檢討假設; 定版後回到同一個打磨停點, 可再選繼續打磨 / 結束 / 再發布
     g.add_node("release", build_release_graph(deps))
     visual_entry = add_visual_nodes(g, deps, done="design")
+    add_slice_nodes(g, deps)
     g.add_edge("release", "interview")
     g.add_edge(START, "setup")
     g.add_edge("setup", "design")

@@ -50,6 +50,13 @@ class FakeRunner:
                 f"底版: {ctx['round_dir']}/{base}\n\n## title — 開始畫面\n類型: 動態\n內容: 主視覺小動畫\n"
                 "為什麼是核心: 第一眼\n\n## hero — 主角\n類型: 靜態\n內容: 主角造型\n", encoding="utf-8")
             return
+        if ctx["stage"] == "slice":   # 加內容: 追加一個新素材與它的動態
+            sd, b = Path(ctx["slice_dir"]), ctx["batch"]
+            with open(sd / "assets.md", "a", encoding="utf-8") as f:
+                f.write(f"\n## gem{b} — 寶石\n類型: 圖片\n尺寸: 20x20\n說明: gem\n方案: 單\n批次: {b}\n")
+            with open(sd / "anims.md", "a", encoding="utf-8") as f:
+                f.write(f"\n## gem{b}-spin — 寶石轉\n素材: gem{b}\n做法: 序列圖\n影格: 4\n說明: spin\n批次: {b}\n")
+            return
         round_dir = project / ctx["round_dir"]
         names = ["game"] if ctx["stage"] == "polish" else \
             [f"game-{c}" for c in "abc"[: self.games_per_round]]
@@ -150,3 +157,77 @@ class FakeRunner:
         colors = [{"id": str(i), "bg": bg, "fg": "#2d2144", "note": "假"}
                   for i, bg in enumerate(("#f29cac", "#aaefd5", "#e0c64f"), 1)]
         (opts / "colors.json").write_text(json.dumps(colors), encoding="utf-8")
+
+    # ---- 垂直切片 ----
+    @staticmethod
+    def _merge(path: Path, entries: dict):
+        data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        data.update(entries)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def _slice_shots(self, ctx, broken):
+        d = Path(ctx["shots_dir"])
+        (d / "scenes.md").write_text("## level — 關卡\n尺寸: 320x180\n說明: 關卡\n\n## map — 大地圖\n說明: 地圖\n",
+                                     encoding="utf-8")
+        for c in ("level", "map"):
+            (d / f"{c}.html").write_text(f"<!doctype html><title>{c}</title>", encoding="utf-8")
+
+    def _slice_mockup(self, ctx, broken):
+        sd = Path(ctx["slice_dir"])
+        data = {i: {"note": f"方向 {i}", "style": "s", "scenes": {"level": f"level {i}", "map": f"map {i}"}} for i in "ABC"}
+        (sd / "mockup" / "prompts.json").write_text(json.dumps(data), encoding="utf-8")
+
+    def _slice_elements(self, ctx, broken):
+        (Path(ctx["slice_dir"]) / "elements.md").write_text(
+            "## hero — 主角\n場景: level, map\n說明: hero\n\n## bg-level — 關卡背景\n場景: level\n說明: bg\n透明: 否\n",
+            encoding="utf-8")
+
+    def _slice_replace(self, ctx, broken):
+        codes = json.loads(ctx["items"])
+        self._merge(Path(ctx["slice_dir"]) / "replace" / "prompts.json",
+                    {c: {i: f"{c} {i}" for i in "ABC"} for c in codes})
+
+    def _slice_hud(self, ctx, broken):
+        d = Path(ctx["hud_dir"])
+        plan = {"scenes": ["level"], "options": [{"id": "A", "mode": "codex", "note": "a", "prompt": "hud a"},
+                                                 {"id": "B", "mode": "canvas", "note": "b"},
+                                                 {"id": "C", "mode": "codex", "note": "c", "prompt": "hud c"}]}
+        (d / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+        (d / "hud-B-level.html").write_text("<!doctype html><title>hud</title>", encoding="utf-8")
+
+    def _slice_assets(self, ctx, broken):
+        (Path(ctx["slice_dir"]) / "assets.md").write_text(
+            "共 3 個, 多 1 個; 保留程式繪製: 文字\n\n"
+            "## hero — 主角\n類型: 圖片\n尺寸: 40x40\n說明: hero\n方案: 多\n參考: elements/hero.png\n批次: 1\n\n"
+            "## bg-level — 關卡背景\n類型: 背景\n尺寸: 320x180\n說明: bg\n方案: 單\n批次: 1\n\n"
+            "## stone — 石頭\n類型: 圖片\n尺寸: 20x20\n說明: stone\n方案: 單\n批次: 1\n", encoding="utf-8")
+
+    def _slice_asset_art(self, ctx, broken):
+        sd = Path(ctx["slice_dir"])
+        from lab.slice import parse_assets
+        plans = {a["code"]: a["plan"] for a in parse_assets((sd / "assets.md").read_text(encoding="utf-8"))}
+        self._merge(sd / "assets" / "prompts.json",
+                    {c: {i: f"{c} {i}" for i in ("ABC" if plans[c] == "multi" else "A")} for c in json.loads(ctx["items"])})
+
+    def _slice_rd(self, ctx, broken):
+        game = Path(ctx["game_dir"]) / "game"
+        idx = game / "index.html"
+        html = idx.read_text(encoding="utf-8")
+        if "assets/manifest.js" not in html:
+            idx.write_text(html.replace('<script src="art/art.js">', '<script src="assets/manifest.js"></script>\n<script src="art/art.js">'),
+                           encoding="utf-8")
+        p = game / "game.js"
+        p.write_text(p.read_text(encoding="utf-8") + f"\n// slice {ctx['mode']}\n", encoding="utf-8")
+
+    def _slice_anims(self, ctx, broken):
+        with open(Path(ctx["slice_dir"]) / "anims.md", "a", encoding="utf-8") as f:
+            f.write(f"\n## hero-run — 主角跑\n素材: hero\n做法: 序列圖\n影格: 4\n說明: run\n批次: {ctx['batch']}\n\n"
+                    f"## stone-bob — 石頭浮\n素材: stone\n做法: 簡單\n說明: bob\n批次: {ctx['batch']}\n")
+
+    def _slice_anim_art(self, ctx, broken):
+        self._merge(Path(ctx["slice_dir"]) / "anims" / "prompts.json",
+                    {c: {i: f"{c} {i}" for i in "ABC"} for c in json.loads(ctx["items"])})
+
+    def _slice_adjust(self, ctx, broken):
+        self._merge(Path(ctx["adjust_dir"]) / "prompts.json", {c: f"adjust {c}" for c in json.loads(ctx["items"])})

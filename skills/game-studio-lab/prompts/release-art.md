@@ -8,6 +8,9 @@
 - `$studio_refs/art-lessons.md`
 - `$release_dir/options/redo-notes.md`(有的話): 使用者看過上一批方案後的意見, 這批要照著改
 
+## 垂直切片
+$slice_note
+
 ## 要做的事
 所有檔案寫在 `$release_dir/options/`。
 

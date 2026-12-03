@@ -25,6 +25,10 @@ AGENTS = {
     "rd": "game-rd", "rd-fix": "game-rd", "bugfix": "game-rd",
     "audio": "game-audio", "audio-fix": "game-audio",
     "release-game": "game-rd", "release-art": "game-artist", "visual-art": "game-artist",
+    # 垂直切片: 美術擬 prompt(生圖交給 codex), RD 寫截圖頁與換素材
+    "slice-shots": "game-rd", "slice-rd": "game-rd",
+    **{k: "game-artist" for k in ("slice-mockup", "slice-elements", "slice-replace", "slice-hud", "slice-assets",
+                                  "slice-asset-art", "slice-anims", "slice-anim-art", "slice-adjust")},
 }
 
 # 沒有 agent 的任務明確指定模型, 不吃 CLI 預設(預設可能被 managed settings 改掉)。

@@ -1,7 +1,7 @@
 from typing import Annotated, TypedDict
 
 STAGES = ("explore", "deepen", "polish")
-STAGE_NAMES = {"explore": "探索", "deepen": "深掘", "polish": "打磨"}
+STAGE_NAMES = {"explore": "探索", "deepen": "深掘", "polish": "打磨", "slice": "垂直切片"}
 NEXT_STAGE = {"explore": "deepen", "deepen": "polish"}
 
 # 每款在接合腳本不過時, 最多叫幾次錯誤判定
@@ -32,6 +32,14 @@ class LabState(TypedDict, total=False):
     warnings: list
     release_warnings: list  # 發布定版時的提醒(例: 檔案超過網站上限)
     visual_base: str        # 視覺設計定的打磨底版(例 deepen-2/game-b)
+    # 垂直切片(docs/2026-12-03-vertical-slice-stage-design.md)
+    slice_batch: int        # 素材 / 動態清單的批次; 加內容一次 +1
+    slice_flow: str         # main: 第一次換美術; content: 加內容
+    slice_step: str         # 試玩停點在哪一段: assets(換素材後)/ anim(換動態後)/ content(加內容後)
+    slice_rd_mode: str      # RD 這次做什麼: swap / anim / content
+    slice_pending: dict     # 換元素中的 {代號: 意見}
+    slice_edit_n: int       # 換元素合成第幾次(輸出檔名用)
+    slice_adjust_n: int     # 試玩後重產素材第幾次
 
 
 class GameState(TypedDict, total=False):

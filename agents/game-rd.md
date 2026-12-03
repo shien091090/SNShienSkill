@@ -44,3 +44,7 @@ model: sonnet
 3. 規格疑問或矛盾(沒有就寫無)
 4. 經驗文件: 回寫了哪條 / 無
 回覆用繁體中文
+
+## 例外: 垂直切片任務(任務標題寫「垂直切片」)
+
+垂直切片把程式畫的美術換成生圖素材(`game/assets/*.png` 與清單 `game/assets/manifest.js`)。這類任務裡你可以改 `game/art/art.js`(把各 `drawXxx` 的畫法換成畫素材圖)與 `index.html`(在 `art/art.js` 之前載入 `assets/manifest.js`); 素材圖本身不改。截圖任務只寫任務指定的截圖頁與清單。其他限制照舊。
