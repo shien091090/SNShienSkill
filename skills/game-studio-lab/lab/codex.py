@@ -11,7 +11,7 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 TIMEOUT_SEC = int(os.environ.get("LAB_CODEX_TIMEOUT", "900"))
 
@@ -154,3 +154,41 @@ def fit_asset(src: Path, dest: Path, size: tuple[int, int] | None, scale: float 
     dest.parent.mkdir(parents=True, exist_ok=True)
     im.save(dest, optimize=True)
     return im.size
+
+
+def _ramp(n: int) -> list[int]:
+    """0(兩端)→ 255(中間)的三角形權重, 長度 n。"""
+    half = max(1, (n - 1) / 2)
+    return [round(255 * (1 - abs(i - half) / half)) for i in range(n)]
+
+
+def make_seamless(im: Image.Image) -> Image.Image:
+    """四邊可無縫拼接: 每個軸把圖捲半圈, 邊緣用捲過的圖(接縫在邊上是連續的)、中間用原圖(蓋掉捲過的接縫), 漸變混合。"""
+    im = im.convert("RGB")
+    w, h = im.size
+    col = Image.new("L", (w, 1)); col.putdata(_ramp(w))
+    im = Image.composite(im, ImageChops.offset(im, w // 2, 0), col.resize((w, h)))
+    row = Image.new("L", (1, h)); row.putdata(_ramp(h))
+    return Image.composite(im, ImageChops.offset(im, 0, h // 2), row.resize((w, h)))
+
+
+def fit_texture(src: Path, dest: Path, size: tuple[int, int], scale: float = 2.0) -> tuple[int, int]:
+    """紋理素材定案: 中央裁成素材的長寬比 → 做成四邊無縫 → 縮到遊戲尺寸 × scale。回傳輸出尺寸。"""
+    im = Image.open(src).convert("RGB")
+    k = min(im.width / size[0], im.height / size[1])
+    cw, ch = round(size[0] * k), round(size[1] * k)
+    l, t = (im.width - cw) // 2, (im.height - ch) // 2
+    im = make_seamless(im.crop((l, t, l + cw, t + ch)))
+    out = (max(1, round(size[0] * scale)), max(1, round(size[1] * scale)))
+    if out[0] < im.width:
+        im = im.resize(out, Image.LANCZOS)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    im.save(dest, optimize=True)
+    return im.size
+
+
+def fit_slice_asset(asset: dict, src: Path, dest: Path) -> tuple[int, int]:
+    """依素材類型定案: 紋理做成無縫, 透明圖裁邊後上限 2 倍, 不透明圖上限 1 倍。"""
+    if asset["kind"] == "紋理":
+        return fit_texture(src, dest, asset["size"])
+    return fit_asset(src, dest, asset["size"], 2.0 if asset["transparent"] else 1.0)

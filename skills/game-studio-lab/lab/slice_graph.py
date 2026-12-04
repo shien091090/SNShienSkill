@@ -12,7 +12,7 @@ from pathlib import Path
 from langgraph.graph import END
 from langgraph.types import Command, interrupt
 
-from lab.codex import CodexError, CodexRunner, fit_asset, run_jobs
+from lab.codex import CodexError, CodexRunner, fit_slice_asset, run_jobs
 from lab.graph import LabError
 from lab.projectfiles import update_state_md
 from lab.renderer import ChromeRenderer
@@ -32,8 +32,20 @@ EXTRACT_BG = ("From the attached game mockup, produce the clean background plate
               "fill the removed areas so the background looks complete.")
 EDIT = ("Image 1 is the current game art mockup. Replace every instance of the following element(s) with the new design "
         "shown in the given reference image, matching the original position, size, facing and lighting:\n{lines}\n"
-        "Keep everything else in image 1 exactly the same (composition, camera, every other object, background, style). "
-        "Same aspect ratio as image 1. No HUD or UI.")
+        "Keep everything not listed above exactly the same as in image 1 (composition, camera, every other object and its "
+        "style). Same aspect ratio as image 1. No HUD or UI.")
+# 背景這類不透明元素換的是整個底圖: 前景(地形、角色、物件)留著, 只把它們後面的畫面換成新設計
+EDIT_LINE = "- {name} ({desc}) → new design in image {k}"
+EDIT_BG_LINE = ("- the backdrop {name} ({desc}): repaint everything behind the terrain, characters and objects to match "
+                "image {k} (its art style, colors and content), keeping the same layout")
+
+
+def edit_job(scene: str, base: Path, items: list[tuple[dict, Path]], out: Path) -> dict:
+    """把示意圖 base 裡的元素換成新圖: items = [(元素, 新圖路徑)]。"""
+    lines = "\n".join((EDIT_LINE if el["transparent"] else EDIT_BG_LINE).format(name=el["name"], desc=el["desc"], k=k)
+                      for k, (el, _) in enumerate(items, 2))
+    return {"prompt": EDIT.format(lines=lines), "refs": [base] + [p for _, p in items], "out": out,
+            "transparent": False, "scene": scene}
 SHEET = ("A horizontal sprite-sheet strip of exactly {frames} animation frames of equal width placed side by side in one "
          "row (no gaps, no borders, no frame numbers), the same character size and the same ground line in every frame. ")
 
@@ -235,6 +247,8 @@ def add_slice_nodes(g, deps) -> str:
             data.pop(code, None)
             for p in rp.glob(f"{code}-[ABC].png"):
                 p.unlink()
+        for p in rp.glob("preview-*.png"):   # 上一輪換元素的整體預覽不沿用
+            p.unlink()
         (rp / "prompts.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
         return Command(goto="slice_replace_art", update={"slice_pending": notes})
 
@@ -253,11 +267,27 @@ def add_slice_nodes(g, deps) -> str:
             for i, pr in opts.items():
                 jobs.append({"prompt": pr, "refs": [sdir(s) / "elements" / f"{code}.png", current(s, e["scenes"][0])],
                              "out": rp / f"{code}-{i}.png", "transparent": e["transparent"]})
-            sections.append({"title": f"{e['name']}({code}): {pending[code]}", "min": 240,
+            sections.append({"title": f"{e['name']}({code}): {pending[code]}", "min": 320,
                              "items": [{"label": "目前", "small": True, "images": [(sdir(s) / "elements" / f"{code}.png", "")]}]
                              + [{"label": f"方案 {i}", "small": True, "images": [(rp / f"{code}-{i}.png", "")]} for i in OPTION_IDS]})
         gen(s, jobs)
-        build_gallery(page(s, "replace"), "換元素方案", "回覆例「ram: B」, 每個元素都要選; 都不喜歡就「ram: 意見」重做。", sections)
+        # 整體預覽: 每個場景 × 每個方案代號, 把該場景裡要換的元素都換成同一代號的新圖, 讓使用者看換完整個畫面的樣子
+        previews, scene_secs = [], []
+        names = {x["code"]: x["name"] for x in scenes(s)}
+        for c in scene_codes(s):
+            codes = [code for code in data if c in els[code]["scenes"]]
+            if not codes:
+                continue
+            for i in OPTION_IDS:
+                previews.append(edit_job(c, current(s, c), [(els[code], rp / f"{code}-{i}.png") for code in codes],
+                                         rp / f"preview-{i}-{c}.png"))
+            scene_secs.append({"title": f"整個畫面: {names.get(c, c)}(換 {', '.join(codes)})", "min": 900,
+                               "items": [{"label": "目前", "images": [(current(s, c), "")]}]
+                               + [{"label": f"方案 {i}", "images": [(rp / f"preview-{i}-{c}.png", "")]} for i in OPTION_IDS]})
+        gen(s, previews)
+        build_gallery(page(s, "replace"), "換元素方案",
+                      "回覆例「ram: B」, 每個元素都要選; 都不喜歡就「ram: 意見」重做。上半是換完後的整個畫面, 下半是元素本身。",
+                      scene_secs + sections)
         status(s, "垂直切片: 等使用者挑新元素")
         return {}
 
@@ -268,14 +298,22 @@ def add_slice_nodes(g, deps) -> str:
         if ans["choice"] == "redo":
             picks = parse_visual_pick(text, list(pending), redo=True)
             data = json.loads(read_text(rp / "prompts.json"))
+            els = {e["code"]: e for e in elements(s)}
             for code, p in picks.items():
                 data.pop(code, None)
                 for f in rp.glob(f"{code}-[ABC].png"):
                     f.unlink()
+                for c in els[code]["scenes"]:   # 這個元素所在場景的整體預覽也要重做
+                    for f in rp.glob(f"preview-[ABC]-{c}.png"):
+                        f.unlink()
             (rp / "prompts.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             return Command(goto="slice_replace_art",
                            update={"slice_pending": {**pending, **{c: p["note"] or pending[c] for c, p in picks.items()}}})
         picks = parse_visual_pick(text, list(pending))
+        # 記下每個元素挑了哪個方案: 之後擬素材 prompt 時, 換過畫風的元素要照這個方案的 prompt(見 prompts/slice-asset-art.md)
+        old = json.loads(read_text(rp / "picks.json")) if (rp / "picks.json").exists() else {}
+        (rp / "picks.json").write_text(json.dumps({**old, **{c: p["id"] for c, p in picks.items()}}, ensure_ascii=False, indent=1),
+                                       encoding="utf-8")
         els = {e["code"]: e for e in elements(s)}
         hist = sdir(s) / "elements" / "history"
         hist.mkdir(parents=True, exist_ok=True)
@@ -285,20 +323,23 @@ def add_slice_nodes(g, deps) -> str:
             if not filecmp.cmp(chosen, cur, shallow=False):   # 中斷接續重跑本節點時不重複存舊版
                 shutil.copyfile(cur, hist / f"{code}-{n}.png")
                 shutil.copyfile(chosen, cur)
-        # 合成預覽: codex 把新元素編進目前的示意圖(只貼回去的話原元素還留在背景上)
-        jobs = []
+        # 新示意圖: 場景裡挑的都是同一方案代號 → 直接用整體預覽; 混搭(例 ram: A、hawk: B)才再請 codex 合成一張
+        jobs, done = [], []
         for c in scene_codes(s):
             codes = [code for code in picks if c in els[code]["scenes"]]
             if not codes:
                 continue
-            lines = "\n".join(f"- {els[code]['name']} ({els[code]['desc']}) → new design in image {k}"
-                              for k, code in enumerate(codes, 2))
-            jobs.append({"prompt": EDIT.format(lines=lines),
-                         "refs": [current(s, c)] + [sdir(s) / "elements" / f"{code}.png" for code in codes],
-                         "out": sdir(s) / "mockup" / f"edit{n}-{c}.png", "transparent": False, "scene": c})
+            out, ids = sdir(s) / "mockup" / f"edit{n}-{c}.png", {picks[code]["id"] for code in codes}
+            preview = rp / f"preview-{ids.pop()}-{c}.png" if len(ids) == 1 else None
+            if preview and preview.exists():
+                if not out.exists():
+                    shutil.copyfile(preview, out)
+                done.append((c, out))
+            else:
+                jobs.append(edit_job(c, current(s, c), [(els[code], sdir(s) / "elements" / f"{code}.png") for code in codes], out))
         gen(s, jobs)
-        for j in jobs:
-            shutil.copyfile(j["out"], current(s, j["scene"]))
+        for c, out in done + [(j["scene"], j["out"]) for j in jobs]:
+            shutil.copyfile(out, current(s, c))
         elements_page(s)
         status(s, "垂直切片: 等使用者決定要不要換元素", f"垂直切片換元素: {', '.join(picks)}")
         return Command(goto="slice_elements_stop", update={"slice_pending": {}, "slice_edit_n": n})
@@ -418,8 +459,7 @@ def add_slice_nodes(g, deps) -> str:
         ad = sdir(s) / "assets"
         for a in batch_assets(s):
             i = (picks.get(a["code"]) or {}).get("id", "A")
-            w, h = fit_asset(ad / "options" / f"{a['code']}-{i}.png", adir(s) / f"{a['code']}.png",
-                             a["size"], 2.0 if a["transparent"] else 1.0)
+            w, h = fit_slice_asset(a, ad / "options" / f"{a['code']}-{i}.png", adir(s) / f"{a['code']}.png")
             set_manifest(adir(s), a["code"], {"src": f"assets/{a['code']}.png", "w": a["size"][0], "h": a["size"][1],
                                               "imgW": w, "imgH": h, "kind": a["kind"]})
         old = json.loads(read_text(ad / "picks.json")) if (ad / "picks.json").exists() else {}
@@ -586,7 +626,7 @@ def add_slice_nodes(g, deps) -> str:
                 finalize_sheet(s, sheets[code], jd / f"{code}.png")
             else:
                 a = alist[code]
-                w, h = fit_asset(jd / f"{code}.png", adir(s) / f"{code}.png", a["size"], 2.0 if a["transparent"] else 1.0)
+                w, h = fit_slice_asset(a, jd / f"{code}.png", adir(s) / f"{code}.png")
                 set_manifest(adir(s), code, {"src": f"assets/{code}.png", "w": a["size"][0], "h": a["size"][1],
                                              "imgW": w, "imgH": h, "kind": a["kind"]})
         status(s, "等待試玩回饋", f"垂直切片依試玩回饋重產素材: {', '.join(notes)}")

@@ -104,14 +104,14 @@ cd ~/.claude/skills/game-studio-lab && .venv/Scripts/python -m lab <子指令> .
 |---|---|---|
 | `waiting_slice_mockup` | 3 個示意圖方案(每方案含所有主場景, 照實際畫面重繪、不含 HUD) | `pick`(`mockup: B`)/ `redo`(`mockup: 意見`) |
 | `waiting_slice_elements` | 目前示意圖 + 拆出的元素 | `confirm`(都滿意, 不帶檔)/ `replace`(每行「代號: 想換成什麼」) |
-| `waiting_slice_element_pick` | 每個要換的元素 3 個方案 | `pick`(每個都要選)/ `redo`(只列要重做的) |
+| `waiting_slice_element_pick` | 每個要換的元素 3 個方案, 附每個方案換完後的整個畫面 | `pick`(每個都要選)/ `redo`(只列要重做的) |
 | `waiting_slice_hud` | 3 個 HUD 方案(生圖或程式畫, 疊在示意圖上) | `pick`(`hud: A`)/ `redo` |
 | `waiting_slice_assets` | `assets` 素材清單(開頭有總數與保留程式繪製的項目) | `confirm`(不帶檔) |
 | `waiting_slice_asset_pick` | 「多」方案素材各 3 個 | `pick` / `redo` |
 | `waiting_slice_anims` | `anims` 動態清單 | `confirm`(不帶檔) |
 | `waiting_slice_anim_pick` | 序列圖動態各 3 個方案(自動播放) | `pick` / `redo` |
 
-- `waiting_slice_elements` 選 `replace` 後: 換元素方案 → 挑 → codex 把新元素編進示意圖 → 回到同一停點給使用者看合成結果, 可再換別的, 都滿意才 `confirm`
+- `waiting_slice_elements` 選 `replace` 後: 換元素方案(含整個畫面的預覽)→ 挑 → 挑中的預覽成為新示意圖(同一場景混搭不同方案代號時才另外合成)→ 回到同一停點, 可再換別的, 都滿意才 `confirm`
 - `waiting_slice_assets` / `waiting_slice_anims`: 用白話列給使用者(總數、哪些是「多」、哪些維持程式畫; 動態每項的做法與影格), 說明生圖成本(素材每張約一次生圖, 「多」是三次)。使用者要改「方案: 多 / 單」「做法」或增刪就**直接改那份 md**(格式見檔內), 再 `confirm`
 - 試玩停點(`waiting_feedback`, `stage` 是 `slice`, 看 `slice_step`): 訪談只問美術呈現, 照 `references/interview-slice.md`。可選:
   - `slice_step` = `assets`(剛換上素材, 動態是簡單位移): `next`(進動態)/ `adjust` / `fix` / `end`

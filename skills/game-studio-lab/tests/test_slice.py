@@ -6,7 +6,7 @@ import pytest
 from PIL import Image
 
 from lab.checker import NodeChecker
-from lab.codex import FakeCodex, fit_asset, is_transparent
+from lab.codex import FakeCodex, fit_asset, fit_texture, is_transparent, make_seamless
 from lab.fake import FakeRunner
 from lab.graph import Deps, build_graph
 from lab.renderer import FakeRenderer
@@ -74,6 +74,19 @@ def test_fit_asset_trims_and_caps(tmp_path):
     assert is_transparent(src)
     assert fit_asset(src, tmp_path / "o.png", (20, 30), 2.0) == (40, 60)   # 裁成 200×300 再縮到 2 倍上限
     assert fit_asset(src, tmp_path / "o2.png", (500, 500), 2.0) == (200, 300)  # 不放大
+
+
+def test_fit_texture_is_seamless(tmp_path):
+    src = tmp_path / "t.png"
+    im = Image.new("RGB", (300, 200))
+    im.putdata([(x % 256, y % 256, 80) for y in range(200) for x in range(300)])   # 對邊顏色差很多
+    im.save(src)
+    assert fit_texture(src, tmp_path / "o.png", (40, 40), 2.0) == (80, 80)   # 中央裁成正方形再縮到 2 倍
+    raw = make_seamless(Image.open(src).crop((50, 0, 250, 200)))
+    diff = lambda a, b: sum(abs(p - q) for p, q in zip(a, b))
+    for i in range(0, 200, 20):   # 每條邊的像素跟對邊相近, 拼起來沒有接縫
+        assert diff(raw.getpixel((0, i)), raw.getpixel((199, i))) < 40
+        assert diff(raw.getpixel((i, 0)), raw.getpixel((i, 199))) < 40
 
 
 def test_fit_sheet_keeps_frames(tmp_path):
@@ -147,15 +160,19 @@ def test_slice_full_flow(tmp_path):
     assert (sd / "elements" / "hero.png").exists() and is_transparent(sd / "elements" / "hero.png")
     assert not is_transparent(sd / "elements" / "bg-level.png")
 
-    # 換元素: 出方案 → 重做 → 挑 → codex 把新元素編進兩個場景的示意圖
+    # 換元素: 出方案(含每個方案換完的整個畫面)→ 重做 → 挑 → 新示意圖直接用挑中方案的整體預覽
     snap, err = lab.resume(choice="replace", feedback=lab.write("replace.md", "hero: 改成貓\n"))
     assert err is None and interrupt_of(snap)["kind"] == "waiting_slice_element_pick"
+    previews = sorted(p.name for p in (sd / "replace").glob("preview-*.png"))
+    assert previews == [f"preview-{i}-{c}.png" for i in "ABC" for c in ("level", "map")]   # hero 在兩個場景
     snap, err = lab.resume(choice="redo", feedback=lab.write("pick-el.md", "hero: 更圓\n"))
     assert err is None and count(lab.runner, "slice-replace") == 2
     assert snap.values["slice_pending"] == {"hero": "更圓"}
+    assert len([n for n in outs(lab.codex, "preview-")]) == 12   # 重做時整體預覽跟著重產
     snap, err = lab.resume(choice="pick", feedback=lab.write("pick-el.md", "hero: C\n"))
     assert err is None and interrupt_of(snap)["kind"] == "waiting_slice_elements"
-    assert sorted(outs(lab.codex, "edit1-")) == ["edit1-level.png", "edit1-map.png"]
+    assert outs(lab.codex, "edit1-") == []   # 單一方案: 不再另外合成
+    assert (sd / "mockup" / "current-map.png").read_bytes() == (sd / "replace" / "preview-C-map.png").read_bytes()
     assert (sd / "elements" / "history" / "hero-1.png").exists()
     assert (sd / "elements" / "hero.png").read_bytes() == (sd / "replace" / "hero-C.png").read_bytes()
 
@@ -178,7 +195,7 @@ def test_slice_full_flow(tmp_path):
     v = interrupt_of(snap)
     assert err is None and v["kind"] == "waiting_feedback" and v["slice_step"] == "assets"
     assets = sd / "game" / "game" / "assets"
-    assert {p.name for p in assets.glob("*.png")} == {"hero.png", "bg-level.png", "stone.png"}
+    assert {p.name for p in assets.glob("*.png")} == {"hero.png", "bg-level.png", "stone.png", "ground-forest.png"}
     assert "assets/manifest.js" in (sd / "game" / "game" / "index.html").read_text(encoding="utf-8")
     assert Image.open(assets / "hero.png").width <= 80   # 縮到遊戲尺寸 2 倍內
 

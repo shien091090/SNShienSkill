@@ -73,7 +73,7 @@ def parse_elements(text: str, scenes: list[str]) -> list[dict]:
     return out
 
 
-ASSET_KINDS = {"圖片", "背景"}
+ASSET_KINDS = {"圖片", "背景", "紋理"}   # 紋理: 地形內部的無縫拼接材質, 定案時自動做成四邊無縫
 PLANS = {"多": "multi", "單": "single"}
 
 
@@ -87,7 +87,7 @@ def parse_assets(text: str) -> list[dict]:
             raise ValueError(f"{s['code']} 的方案「{f['方案']}」只能是 多 或 單")
         out.append({"code": s["code"], "name": s["name"], "kind": f["類型"], "size": parse_size(f["尺寸"], s["code"]),
                     "desc": f["說明"], "plan": PLANS[f["方案"]], "batch": int(f.get("批次", "1") or 1),
-                    "transparent": f["類型"] != "背景" and f.get("透明", "是").strip().lower() in YES,
+                    "transparent": f["類型"] == "圖片" and f.get("透明", "是").strip().lower() in YES,
                     "ref": f.get("參考", "").strip("` ")})
     return out
 
