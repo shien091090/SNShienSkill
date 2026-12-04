@@ -16,7 +16,7 @@ from lab.codex import CodexError, CodexRunner, fit_slice_asset, run_jobs
 from lab.graph import LabError
 from lab.projectfiles import update_state_md
 from lab.renderer import ChromeRenderer
-from lab.slice import (build_gallery, fit_sheet, option_prompts, parse_anims, parse_assets, parse_elements,
+from lab.slice import (build_gallery, build_list_page, fit_sheet, option_prompts, parse_anims, parse_assets, parse_elements,
                        parse_notes, parse_scenes, read_json, set_manifest)
 from lab.visual import OPTION_IDS, parse_visual_pick
 
@@ -404,16 +404,43 @@ def add_slice_nodes(g, deps) -> str:
         return Command(goto="slice_assets_list")
 
     # ---- 5 素材 ----
+    def check_batches(s, items: list[dict], what: str):
+        """批次是「第幾輪加內容」, 不是製作先後: 填超過目前批次的項目這輪不會產, 也不會有下一輪自動補上。"""
+        batch = s.get("slice_batch", 1)
+        over = [a["code"] for a in items if a["batch"] > batch]
+        if over:
+            raise ValueError(f"{what}有 {len(over)} 項的批次大於目前的 {batch}(例: {', '.join(over[:5])}): "
+                             f"批次是加內容的輪次, 不是製作順序, 這輪要做的一律填 {batch}")
+
+    def assets_page(s):
+        items = [a for a in assets(s) if a["batch"] == s.get("slice_batch", 1)]
+        multi = sum(a["plan"] == "multi" for a in items)
+        secs = []
+        for kind in ("背景", "紋理", "圖片"):
+            rows = [{"hl": a["plan"] == "multi",
+                     "cells": [("img", sdir(s) / next((r.strip() for r in a["ref"].split(",") if r.strip().startswith("elements/")), "-")),
+                               ("name", a["name"], a["code"]), f"{a['size'][0]}×{a['size'][1]}",
+                               ("tag", "多" if a["plan"] == "multi" else "單", a["plan"] == "multi")]}
+                    for a in items if a["kind"] == kind]
+            if rows:
+                secs.append({"title": kind, "cols": ["參考", "素材", "遊戲尺寸", "方案"], "rows": rows})
+        build_list_page(page(s, "assets-list"), "素材清單",
+                        "「多」出 3 個方案讓你挑, 「單」照定案風格直接產 1 張。要改就回覆例「boar: 單」; "
+                        "文字、數字、血條、特效這類會變動的維持程式畫(見 assets.md 開頭)。",
+                        [(len(items), "個素材"), (multi, "個「多」"), (len(items) + 2 * multi, "張要生的圖")], secs)
+
     def assets_list(s):
         if not (sdir(s) / "assets.md").exists():
             deps.runner.run("slice-assets", ctx(s))
-        assets(s)
+        check_batches(s, assets(s), "素材清單")
         status(s, "垂直切片: 等使用者確認素材清單", "垂直切片列出素材清單")
         return {}
 
     def assets_confirm(s):
-        interrupt({"kind": "waiting_slice_assets", "assets": str(sdir(s) / "assets.md"), "batch": s.get("slice_batch", 1)})
-        assets(s)   # 主 session 依使用者意見改了清單, 這裡重新驗
+        assets_page(s)   # 加內容流程從設計節點直接跳來這裡, 清單頁在這裡產才不會漏
+        interrupt({"kind": "waiting_slice_assets", "assets": str(sdir(s) / "assets.md"),
+                   "options_page": str(page(s, "assets-list")), "batch": s.get("slice_batch", 1)})
+        check_batches(s, assets(s), "素材清單")   # 主 session 依使用者意見改了清單, 這裡重新驗
         return Command(goto="slice_assets_art")
 
     def batch_assets(s) -> list[dict]:
@@ -521,14 +548,30 @@ def add_slice_nodes(g, deps) -> str:
         p = sdir(s) / "anims.md"
         if not p.exists() or not any(a["batch"] == batch for a in anims(s)):
             deps.runner.run("slice-anims", ctx(s))
-        anims(s)
+        check_batches(s, anims(s), "動態清單")
         status(s, "垂直切片: 等使用者確認動態清單", "垂直切片列出動態清單")
         return {}
 
+    def anims_page(s):
+        items = [a for a in anims(s) if a["batch"] == s.get("slice_batch", 1)]
+        ways = {"sheet": "序列圖", "simple": "簡單", "none": "不做"}
+        sheets = [a for a in items if a["way"] == "sheet"]
+        rows = [{"hl": a["way"] == "sheet",
+                 "cells": [("img", adir(s) / f"{a['asset']}.png"), ("name", a["name"], a["code"]), a["asset"],
+                           ("tag", ways[a["way"]], a["way"] == "sheet"), str(a["frames"]) if a["way"] == "sheet" else "", a["desc"]]}
+                for a in items]
+        build_list_page(page(s, "anims-list"), "動態清單",
+                        "「序列圖」會生一張多影格的圖, 「簡單」由程式做位移 / 變形, 「不做」維持靜止。要改就回覆例「ram-walk: 簡單」。",
+                        [(len(items), "項動態"), (len(sheets), "項序列圖"), (len(sheets), "張要生的圖")],
+                        [{"title": "動態", "cols": ["素材", "動態", "素材代號", "做法", "影格", "說明"], "rows": rows}])
+
     def anims_confirm(s):
-        interrupt({"kind": "waiting_slice_anims", "anims": str(sdir(s) / "anims.md"), "batch": s.get("slice_batch", 1)})
         if (sdir(s) / "anims.md").exists():
-            anims(s)
+            anims_page(s)
+        interrupt({"kind": "waiting_slice_anims", "anims": str(sdir(s) / "anims.md"),
+                   "options_page": str(page(s, "anims-list")), "batch": s.get("slice_batch", 1)})
+        if (sdir(s) / "anims.md").exists():
+            check_batches(s, anims(s), "動態清單")
         return Command(goto="slice_anims_art")
 
     def batch_sheets(s) -> list[dict]:

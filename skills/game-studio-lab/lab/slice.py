@@ -267,3 +267,60 @@ def fit_sheet(src: Path, dest: Path, frames: int, frame_h: int, scale: float = 2
     dest.parent.mkdir(parents=True, exist_ok=True)
     im.save(dest, optimize=True)
     return w // frames, im.height
+
+
+# ---- 清單頁(素材 / 動態): 停下來請使用者確認清單時, 給一頁看得到全部項目的表格 ----
+
+_LIST_CSS = """
+.sum{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}
+.sum div{background:var(--card);border-radius:10px;padding:8px 16px;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+.sum b{display:block;font-size:24px}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:10px;overflow:hidden}
+th,td{padding:6px 10px;border-bottom:1px solid rgba(128,128,128,.25);text-align:left;vertical-align:middle}
+th{font-size:13px;opacity:.75;font-weight:500}
+td img{width:56px;height:56px;object-fit:contain;display:block}
+tr.hl{background:rgba(200,100,42,.10)}
+.tag{display:inline-block;padding:1px 12px;border-radius:999px;font-weight:700;white-space:nowrap;border:1px solid currentColor;opacity:.75}
+.tag.hl{background:#c8642a;border-color:#c8642a;color:#fff;opacity:1}
+code{font-size:13px;opacity:.75}
+"""
+
+
+def build_list_page(out: Path, title: str, hint: str, summary: list[tuple], sections: list[dict]) -> Path:
+    """summary: [(數字, 說明)]; sections: [{"title", "cols": [欄名], "rows": [{"hl": bool, "cells": [格]}]}]
+    格: 字串, ("img", 路徑), ("tag", 文字, 是否強調), ("name", 名稱, 代號)。"""
+    e = html.escape
+    thumbs = {}
+
+    def cell(c) -> str:
+        if isinstance(c, str):
+            return e(c)
+        if c[0] == "img":
+            p = Path(c[1])
+            if not p.exists():
+                return ""
+            if p not in thumbs:
+                im = Image.open(p).convert("RGBA")
+                im.thumbnail((112, 112))
+                buf = io.BytesIO()
+                im.save(buf, "PNG", optimize=True)
+                thumbs[p] = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+            return f"<img src='{thumbs[p]}' alt=''>"
+        if c[0] == "tag":
+            return f"<span class='tag{' hl' if c[2] else ''}'>{e(c[1])}</span>"
+        return f"<b>{e(c[1])}</b><br><code>{e(c[2])}</code>"
+
+    parts = [f"<h1>{e(title)}</h1>", "<div class='sum'>" + "".join(f"<div><b>{e(str(n))}</b>{e(t)}</div>" for n, t in summary) + "</div>",
+             f"<p class='hint'>{e(hint)}</p>"]
+    for sec in sections:
+        head = "".join(f"<th>{e(c)}</th>" for c in sec["cols"])
+        rows = "".join(f"<tr class='{'hl' if r.get('hl') else ''}'>" + "".join(f"<td>{cell(c)}</td>" for c in r["cells"]) + "</tr>"
+                       for r in sec["rows"])
+        parts.append(f"<h2>{e(sec['title'])}({len(sec['rows'])})</h2><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>")
+    page = ("<!doctype html><html lang='zh-Hant'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{e(title)}</title><style>{_CSS}{_LIST_CSS}</style></head><body><main>{''.join(parts)}</main></body></html>")
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(page, encoding="utf-8")
+    return out

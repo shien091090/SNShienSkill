@@ -46,9 +46,9 @@ SLICE_STOPS = {
     "waiting_slice_elements": (("options_page", "elements"), {"confirm", "replace"}),
     "waiting_slice_element_pick": (("options_page",), {"pick", "redo"}),
     "waiting_slice_hud": (("options_page",), {"pick", "redo"}),
-    "waiting_slice_assets": (("assets", "batch"), {"confirm"}),
+    "waiting_slice_assets": (("assets", "options_page", "batch"), {"confirm"}),
     "waiting_slice_asset_pick": (("options_page",), {"pick", "redo"}),
-    "waiting_slice_anims": (("anims", "batch"), {"confirm"}),
+    "waiting_slice_anims": (("anims", "options_page", "batch"), {"confirm"}),
     "waiting_slice_anim_pick": (("options_page",), {"pick", "redo"}),
 }
 

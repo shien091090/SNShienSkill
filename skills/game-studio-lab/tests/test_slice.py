@@ -184,6 +184,16 @@ def test_slice_full_flow(tmp_path):
     snap, err = lab.resume(choice="pick", feedback=lab.write("pick-hud.md", "hud: B\n"))
     v = interrupt_of(snap)
     assert err is None and v["kind"] == "waiting_slice_assets" and v["batch"] == 1
+    page = Path(v["options_page"]).read_text(encoding="utf-8")   # 清單頁: 使用者看得到每項的多 / 單
+    assert "ground-forest" in page and "張要生的圖" in page
+
+    # 美術把批次當製作順序(填 2)→ 確認時擋下, 改回目前批次才放行
+    md = sd / "assets.md"
+    good = md.read_text(encoding="utf-8")
+    md.write_text(good.replace("說明: stone\n方案: 單\n批次: 1", "說明: stone\n方案: 單\n批次: 2"), encoding="utf-8")
+    snap, err = lab.resume(choice="confirm")
+    assert err and "批次" in str(err) and "stone" in str(err)
+    md.write_text(good, encoding="utf-8")
 
     # 素材: 只有「多」的 hero 要挑; 其他直接定案
     snap, err = lab.resume(choice="confirm")
@@ -207,7 +217,8 @@ def test_slice_full_flow(tmp_path):
 
     # 動態
     snap, err = lab.resume(choice="next", feedback=str(sd / "game" / "spec.md"))
-    assert err is None and interrupt_of(snap)["kind"] == "waiting_slice_anims"
+    v = interrupt_of(snap)
+    assert err is None and v["kind"] == "waiting_slice_anims" and "hero-run" in Path(v["options_page"]).read_text(encoding="utf-8")
     snap, err = lab.resume(choice="confirm")
     assert err is None and interrupt_of(snap)["kind"] == "waiting_slice_anim_pick"
     snap, err = lab.resume(choice="pick", feedback=lab.write("pick-anims.md", "hero-run: B\n"))
@@ -221,6 +232,7 @@ def test_slice_full_flow(tmp_path):
     snap, err = lab.resume(choice="content", feedback=lab.write("content.md", "加一種寶石\n"))
     v = interrupt_of(snap)
     assert err is None and v["kind"] == "waiting_slice_assets" and v["batch"] == 2
+    assert "gem2" in Path(v["options_page"]).read_text(encoding="utf-8")   # 加內容直接跳到確認, 清單頁也要有
     snap, err = lab.resume(choice="confirm")
     assert err is None and interrupt_of(snap)["kind"] == "waiting_slice_anims"
     assert (assets / "gem2.png").exists()
