@@ -35,8 +35,21 @@ ASSETS = "說明段\n\n## hero — 主角\n類型: 圖片\n尺寸: 40x40\n說明
 def test_parse_assets():
     got = parse_assets(ASSETS)
     assert got[0] == {"code": "hero", "name": "主角", "kind": "圖片", "size": (40, 40), "desc": "h", "plan": "multi",
-                      "batch": 1, "transparent": True, "ref": ""}
+                      "batch": 1, "transparent": True, "ref": "", "base": ""}
     assert got[1]["batch"] == 2 and not got[1]["transparent"]
+
+
+@pytest.mark.parametrize("extra,word", [("依據: cat\n", "cat"), ("依據: bg\n", None), ("依據: hero\n方案: 多\n", "單")])
+def test_parse_assets_base(extra, word):
+    md = ASSETS + "\n## hero-run — 跑\n類型: 圖片\n尺寸: 40x40\n說明: run\n" + ("" if "方案" in extra else "方案: 單\n") + extra
+    if word is None:
+        assert parse_assets(md)[-1]["base"] == "bg"
+        return
+    with pytest.raises(ValueError, match=word):
+        parse_assets(md)
+    chain = ASSETS.replace("方案: 單\n批次: 2", "方案: 單\n依據: hero\n批次: 2") + "\n## x — x\n類型: 圖片\n尺寸: 4x4\n說明: x\n方案: 單\n依據: bg\n"
+    with pytest.raises(ValueError, match="自己也有依據"):
+        parse_assets(chain)
 
 
 @pytest.mark.parametrize("old,new,word", [("尺寸: 40x40", "尺寸: 大", "尺寸"), ("方案: 多", "方案: 三", "方案"),
@@ -198,14 +211,17 @@ def test_slice_full_flow(tmp_path):
     # 素材: 只有「多」的 hero 要挑; 其他直接定案
     snap, err = lab.resume(choice="confirm")
     assert err is None and interrupt_of(snap)["kind"] == "waiting_slice_asset_pick"
+    # 依據 hero 的跳躍姿勢還沒產: 要等 hero 挑定
     assert sorted(p.name for p in (sd / "assets" / "options").glob("hero-*")) == ["hero-A.png", "hero-B.png", "hero-C.png"]
     hero_call = [c for c in lab.codex.calls if c[0] == "hero-A.png"][-1]
     assert hero_call[1][-1] == "hero.png"   # 參考圖: 拆出來的元素
-    snap, err = lab.resume(choice="pick", feedback=lab.write("pick-assets.md", "hero: A\n"))
+    snap, err = lab.resume(choice="pick", feedback=lab.write("pick-assets.md", "hero: B\n"))
     v = interrupt_of(snap)
     assert err is None and v["kind"] == "waiting_feedback" and v["slice_step"] == "assets"
+    jump_call = [c for c in lab.codex.calls if c[0] == "hero-jump-from-hero-B.png"][-1]
+    assert jump_call[1][-1] == "hero-B.png"   # 參考圖最後一張: 挑中的代表狀態
     assets = sd / "game" / "game" / "assets"
-    assert {p.name for p in assets.glob("*.png")} == {"hero.png", "bg-level.png", "stone.png", "ground-forest.png"}
+    assert {p.name for p in assets.glob("*.png")} == {"hero.png", "hero-jump.png", "bg-level.png", "stone.png", "ground-forest.png"}
     assert "assets/manifest.js" in (sd / "game" / "game" / "index.html").read_text(encoding="utf-8")
     assert Image.open(assets / "hero.png").width <= 80   # 縮到遊戲尺寸 2 倍內
 

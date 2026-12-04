@@ -88,7 +88,18 @@ def parse_assets(text: str) -> list[dict]:
         out.append({"code": s["code"], "name": s["name"], "kind": f["類型"], "size": parse_size(f["尺寸"], s["code"]),
                     "desc": f["說明"], "plan": PLANS[f["方案"]], "batch": int(f.get("批次", "1") or 1),
                     "transparent": f["類型"] == "圖片" and f.get("透明", "是").strip().lower() in YES,
-                    "ref": f.get("參考", "").strip("` ")})
+                    "ref": f.get("參考", "").strip("` "), "base": f.get("依據", "").strip("` ")})
+    codes = {a["code"]: a for a in out}
+    for a in out:   # 依據: 同一角色 / 物件的其他狀態, 等代表狀態定案後照它產(見 slice_graph 的素材節點)
+        b = a["base"]
+        if not b:
+            continue
+        if b not in codes or b == a["code"]:
+            raise ValueError(f"{a['code']} 的依據「{b}」不是清單裡的其他素材")
+        if codes[b]["base"]:
+            raise ValueError(f"{a['code']} 的依據 {b} 自己也有依據; 依據要指向代表狀態本身")
+        if a["plan"] == "multi":
+            raise ValueError(f"{a['code']} 有依據, 方案只能是「單」(設計跟著 {b} 走)")
     return out
 
 

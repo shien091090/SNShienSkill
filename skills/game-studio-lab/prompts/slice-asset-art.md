@@ -16,6 +16,7 @@
 {"ram": {"A": "English prompt", "B": "...", "C": "..."}, "stone": {"A": "..."}}
 ```
 - 方案「多」寫 A、B、C 三個明顯不同的設計; 「單」只寫 A, 直接照示意圖裡的樣子
+- 有 `依據` 的素材: 流程會把代表狀態挑中的圖附在參考圖最後, 並要求造型照它; prompt 只寫這個狀態**跟代表狀態不同的地方**(姿勢、動作、破損程度), 不要重新描述服裝、顏色、配件, 以免跟挑中的設計打架
 - 生圖時附圖順序: 先是每個場景的示意圖(scenes.md 的順序), 再來是該素材的參考圖; prompt 裡要指出「照圖幾的哪個東西」
 - 每段都要: 只畫這一個素材、整個入鏡、視角與示意圖一致、跟示意圖同一套 style(照抄 style 描述; 素材參考的元素換過方案的話, 改照該方案 prompt 的畫風, 示意圖已是換過的樣子); 透明素材不畫地面與陰影
 - 紋理(地形內部): 寫明 flat front-facing material texture filling the whole image edge-to-edge, evenly distributed detail, no single focal feature, no edges, no border, no sky, no perspective(流程會再做成四邊無縫, 但大塊特徵會重複得很明顯, 細節要均勻)

@@ -198,8 +198,9 @@ class FakeRunner:
 
     def _slice_assets(self, ctx, broken):
         (Path(ctx["slice_dir"]) / "assets.md").write_text(
-            "共 4 個, 多 1 個; 保留程式繪製: 文字\n\n"
+            "共 5 個, 多 1 個; 保留程式繪製: 文字\n\n"
             "## hero — 主角\n類型: 圖片\n尺寸: 40x40\n說明: hero\n方案: 多\n參考: elements/hero.png\n批次: 1\n\n"
+            "## hero-jump — 主角跳躍\n類型: 圖片\n尺寸: 40x40\n說明: jump pose\n方案: 單\n依據: hero\n批次: 1\n\n"
             "## bg-level — 關卡背景\n類型: 背景\n尺寸: 320x180\n說明: bg\n方案: 單\n批次: 1\n\n"
             "## stone — 石頭\n類型: 圖片\n尺寸: 20x20\n說明: stone\n方案: 單\n批次: 1\n\n"
             "## ground-forest — 森林地形紋理\n類型: 紋理\n尺寸: 40x40\n說明: dirt\n方案: 單\n批次: 1\n", encoding="utf-8")

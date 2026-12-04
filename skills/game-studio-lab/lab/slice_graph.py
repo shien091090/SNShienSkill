@@ -46,6 +46,10 @@ def edit_job(scene: str, base: Path, items: list[tuple[dict, Path]], out: Path) 
                       for k, (el, _) in enumerate(items, 2))
     return {"prompt": EDIT.format(lines=lines), "refs": [base] + [p for _, p in items], "out": out,
             "transparent": False, "scene": scene}
+# 有「依據」的素材: 參考圖最後一張是代表狀態定案的圖, 造型照它
+FOLLOW = ("Follow the exact design of the subject in the LAST reference image: same character or object, proportions, colors, "
+          "costume, accessories and details. Only change what this request asks for (pose, state or part). If the text below "
+          "conflicts with that design, the last reference image wins.\n")
 SHEET = ("A horizontal sprite-sheet strip of exactly {frames} animation frames of equal width placed side by side in one "
          "row (no gaps, no borders, no frame numbers), the same character size and the same ground line in every frame. ")
 
@@ -420,10 +424,10 @@ def add_slice_nodes(g, deps) -> str:
             rows = [{"hl": a["plan"] == "multi",
                      "cells": [("img", sdir(s) / next((r.strip() for r in a["ref"].split(",") if r.strip().startswith("elements/")), "-")),
                                ("name", a["name"], a["code"]), f"{a['size'][0]}×{a['size'][1]}",
-                               ("tag", "多" if a["plan"] == "multi" else "單", a["plan"] == "multi")]}
+                               ("tag", "多" if a["plan"] == "multi" else "單", a["plan"] == "multi"), a["base"]]}
                     for a in items if a["kind"] == kind]
             if rows:
-                secs.append({"title": kind, "cols": ["參考", "素材", "遊戲尺寸", "方案"], "rows": rows})
+                secs.append({"title": kind, "cols": ["參考", "素材", "遊戲尺寸", "方案", "依據"], "rows": rows})
         build_list_page(page(s, "assets-list"), "素材清單",
                         "「多」出 3 個方案讓你挑, 「單」照定案風格直接產 1 張。要改就回覆例「boar: 單」; "
                         "文字、數字、血條、特效這類會變動的維持程式畫(見 assets.md 開頭)。",
@@ -469,24 +473,44 @@ def add_slice_nodes(g, deps) -> str:
         plans = {a["code"]: a["plan"] for a in items}
         data = option_prompts(read_json(prompts, "素材 prompt"), [a["code"] for a in items],
                               lambda c: OPTION_IDS if plans[c] == "multi" else ("A",))
+        # 有依據的素材先不產: 等代表狀態挑定後才照挑中的圖產(素材挑選節點), 不然同一角色的各姿勢長相對不起來
         jobs = [{"prompt": pr, "refs": asset_refs(s, a), "out": ad / "options" / f"{a['code']}-{i}.png",
-                 "transparent": a["transparent"]} for a in items for i, pr in data[a["code"]].items()]
+                 "transparent": a["transparent"]} for a in items if not a["base"] for i, pr in data[a["code"]].items()]
         gen(s, jobs)
         multi = [a for a in items if a["plan"] == "multi"]
         if not multi:
             return Command(goto="slice_assets_pick", update={"slice_pending": {"__auto__": True}})
-        build_gallery(page(s, "assets"), "素材方案", "回覆例「ram: B」, 每個「多」方案的素材都要選; 不喜歡就「ram: 意見」重做。",
+        build_gallery(page(s, "assets"), "素材方案", "回覆例「ram: B」, 每個「多」方案的素材都要選; 不喜歡就「ram: 意見」重做。"
+                      "同一角色 / 物件的其他狀態(清單的「依據」)會在挑完後照挑中的設計產。",
                       [{"title": f"{a['name']}({a['code']}, 遊戲裡 {a['size'][0]}×{a['size'][1]})", "min": 220,
                         "items": [{"label": f"方案 {i}", "small": True, "images": [(ad / "options" / f"{a['code']}-{i}.png", "")]}
                                   for i in OPTION_IDS]} for a in multi])
         status(s, "垂直切片: 等使用者挑素材")
         return Command(goto="slice_assets_pick", update={"slice_pending": {}})
 
+    def follower_out(s, a, picks: dict) -> Path:
+        """依據素材的輸出檔名帶代表狀態挑的方案: 代表狀態重挑後會產新檔, 不會沿用照舊設計產的圖。"""
+        b = a["base"]
+        return sdir(s) / "assets" / "options" / f"{a['code']}-from-{b}-{(picks.get(b) or {}).get('id', 'A')}.png"
+
+    def gen_followers(s, picks: dict):
+        ad = sdir(s) / "assets"
+        items = batch_assets(s)
+        followers = [a for a in items if a["base"]]
+        if not followers:
+            return
+        data = option_prompts(read_json(ad / "prompts.json", "素材 prompt"), [a["code"] for a in followers], lambda c: ("A",))
+        jobs = [{"prompt": FOLLOW + data[a["code"]]["A"],
+                 "refs": asset_refs(s, a) + [ad / "options" / f"{a['base']}-{(picks.get(a['base']) or {}).get('id', 'A')}.png"],
+                 "out": follower_out(s, a, picks), "transparent": a["transparent"]} for a in followers]
+        gen(s, jobs)
+
     def finalize_assets(s, picks: dict):
         ad = sdir(s) / "assets"
         for a in batch_assets(s):
             i = (picks.get(a["code"]) or {}).get("id", "A")
-            w, h = fit_slice_asset(a, ad / "options" / f"{a['code']}-{i}.png", adir(s) / f"{a['code']}.png")
+            src = follower_out(s, a, picks) if a["base"] else ad / "options" / f"{a['code']}-{i}.png"
+            w, h = fit_slice_asset(a, src, adir(s) / f"{a['code']}.png")
             set_manifest(adir(s), a["code"], {"src": f"assets/{a['code']}.png", "w": a["size"][0], "h": a["size"][1],
                                               "imgW": w, "imgH": h, "kind": a["kind"]})
         old = json.loads(read_text(ad / "picks.json")) if (ad / "picks.json").exists() else {}
@@ -513,6 +537,7 @@ def add_slice_nodes(g, deps) -> str:
                 (ad / "redo.json").write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
                 return Command(goto="slice_assets_art")
             picks = parse_visual_pick(text, multi)
+        gen_followers(s, picks)
         finalize_assets(s, picks)
         if s.get("slice_flow") == "content":
             status(s, "垂直切片: 等使用者確認動態清單", "垂直切片加內容: 新素材定案")
