@@ -87,7 +87,7 @@ cd ~/.claude/skills/game-studio-lab && .venv/Scripts/python -m lab <子指令> .
 ### 每次流程停下來後: 經驗收件匣與規格同步
 
 - **經驗收件匣**: 無頭 `claude -p` 改不了 `~/.claude` 底下的檔(會被權限擋下, 直接回寫的經驗都會遺失), 所以節點把經驗提案寫到 `<專案>/.lab/lessons-inbox/<目標檔名>`。每次流程停下來就審收件匣: 照目標經驗文件的規則(只收跨遊戲通則、先找同類合併、art-lessons 的理念升降規則)併進本 skill 的 `references/`, 不合格的丟掉; 處理完刪掉收件匣檔案, 照 commit 規範 commit 並 push `~/.claude`(系統名 `game-studio-lab`), 直接做不用先問使用者(使用者已明確授權)。在專案裡的收件匣檔不必另外 commit 刪除, 下一次流程跑完會一起 commit
-  - 經驗文件很大(art-lessons 上百 KB), 在主對話讀會擠掉訪談要用的 context, 所以交給背景子代理做, 你同時讓使用者去試玩。交代子代理: 收件匣與目標檔路徑、先讀目標檔開頭的收錄規則、用搜尋找同類條目不整份讀、提案涉及改 `prompts/` 或 agent 定義的只回報不改、`~/.claude` 工作區常有不相干的修改所以只 `git add` 改到的經驗文件、讀 commit 規範後 commit 並 push、回報每條的處置
+  - 經驗文件很大(art-lessons 尤其大), 在主對話讀會擠掉訪談要用的 context, 所以交給背景子代理做, 你同時讓使用者去試玩。交代子代理: 收件匣與目標檔路徑、先讀目標檔開頭的收錄規則、用搜尋找同類條目不整份讀、提案涉及改 `prompts/` 或 agent 定義的只回報不改、`~/.claude` 工作區常有不相干的修改所以只 `git add` 改到的經驗文件、讀 commit 規範後 commit 並 push、回報每條的處置
   - 改到本 skill 的檔案時 commit 會被 skill-audit 關卡擋下(子代理不能代使用者挑項目): 由你跑 `skill-gate:skill-audit`, 讓使用者挑完、照擋下訊息蓋章後再 commit
 - **規格同步**: RD(含修 bug)不改 spec.md。回報裡若列出「規格要同步的內容」(例: 修 bug 加了關卡物件), 由你照它更新 `<round_dir>/<款>/spec.md`, 讓下一輪設計讀到的是實際狀態
 
@@ -96,7 +96,8 @@ cd ~/.claude/skills/game-studio-lab && .venv/Scripts/python -m lab <子指令> .
 打磨停點 `resume <專案> --choice slice`(不必帶回饋檔)。程式畫的美術品質有天花板, 這一段把遊戲換成 codex 生圖的素材, 成為正式版美術; 之後要加新要素一律在這裡做(加內容)。設計見 `docs/2026-12-03-vertical-slice-stage-design.md`。資料全在 `<專案>/slice/`, 遊戲在 `slice/game/game/`。
 
 - 前置條件: 進垂直切片前先跑 `codex --version` 確認可執行; 找不到就請使用者安裝 Codex CLI(或用環境變數 `LAB_CODEX` 指定路徑)。生圖報錯原文是登入或授權問題時, 請使用者執行 `! codex login` 後 `resume <專案>`
-- 生圖由流程呼叫 `codex exec`(內建生圖, 用使用者的 Codex 額度), 每張要幾分鐘, 會並行數張(預設並行數與逾時見 `lab/codex.py`, 環境變數 `LAB_CODEX_PARALLEL`、`LAB_CODEX_TIMEOUT` 調整); 每次背景執行, 先估「這步大概要生幾張」告訴使用者
+- 生圖由流程呼叫 `codex exec`(內建生圖, 用使用者的 Codex 額度), 每張要幾分鐘, 會並行數張(預設並行數與逾時見 `lab/codex.py`, 環境變數 `LAB_CODEX_PARALLEL`、`LAB_CODEX_TIMEOUT` 調整); 每次背景執行, 先估「這步大概要生幾張」告訴使用者, 並附上目前 codex 額度(5 小時 / 7 天已用 %, 用 `lab.codex.read_usage()` 讀)
+- 額度保護: 每張生圖開始前流程會查 codex 額度, 5 小時或 7 天任一達 90%(`LAB_CODEX_LIMIT` 調整)就不再開新圖, 停成 `error`(原文以「額度保護停下」開頭, 含重置時間)。屬環境問題: 告訴使用者哪個額度、幾點重置, 等重置後再 `resume <專案>`, 不要自己提高上限接著跑
 - 每個停點的 `options_page` 是單檔 HTML(圖片已內嵌), 用 Artifact 發布給使用者看(同一頁重產時用同一個檔路徑重新發布, 網址不變); 使用者的回覆寫成 `slice/pick-<步驟>.md`, 格式「代號: 方案[, 附註]」(同視覺設計)
 - 所有 resume 都背景執行
 

@@ -309,3 +309,44 @@ def test_slice_commit_messages():
     assert "發布" in msg(s, s, "waiting_release_pick", "release", "waiting_feedback")
     assert "修正" in msg(s, s, "waiting_feedback", "fix", "waiting_feedback")
     assert "垂直切片" not in msg(p, p, "waiting_feedback", "continue", "waiting_feedback")
+
+
+def _rl(p5, p7):
+    return {"primary": {"used_percent": p5, "window_minutes": 300, "resets_at": 1796589998},
+            "secondary": {"used_percent": p7, "window_minutes": 10080, "resets_at": 1796915411}}
+
+
+def test_over_limit_either_window():
+    from lab.codex import over_limit
+    assert over_limit(_rl(50, 80)) is None
+    assert over_limit(None) is None
+    assert "5 小時" in over_limit(_rl(90, 10))
+    assert "7 天" in over_limit(_rl(10, 95))
+
+
+def test_read_usage_from_latest_session(tmp_path):
+    import datetime
+    from lab.codex import read_usage
+    d = datetime.date.today()
+    day = tmp_path / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}"
+    day.mkdir(parents=True)
+    (day / "a.jsonl").write_text(json.dumps({"type": "event_msg", "payload": {"rate_limits": _rl(42, 7)}}) + "\n",
+                                 encoding="utf-8")
+    assert read_usage(tmp_path)["primary"]["used_percent"] == 42
+    assert read_usage(tmp_path / "none") is None
+
+
+def test_run_jobs_stops_at_quota(tmp_path, monkeypatch):
+    from lab.codex import CodexError, run_jobs
+    monkeypatch.setenv("LAB_CODEX_PARALLEL", "1")
+    seen = []
+
+    def usage():   # 第二張開始前達 91%
+        seen.append(1)
+        return _rl(91 if len(seen) >= 2 else 10, 10)
+
+    codex = FakeCodex(usage=usage)
+    jobs = [{"prompt": "x", "out": str(tmp_path / f"{i}.png"), "transparent": True} for i in range(4)]
+    with pytest.raises(CodexError, match="額度保護.*還有 3 張"):
+        run_jobs(codex, jobs, tmp_path / "logs")
+    assert len(codex.calls) == 1

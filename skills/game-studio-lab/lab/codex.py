@@ -101,10 +101,14 @@ class CodexRunner:
 class FakeCodex:
     """測試用: 不呼叫 codex, 寫一張指定透明度的小圖。fail_once: 這些檔名第一次直接拋錯。"""
 
-    def __init__(self, fail_once=None, size=(96, 64)):
+    def __init__(self, fail_once=None, size=(96, 64), usage=None):
         self.fail_once = set(fail_once or ())
         self.size = size
         self.calls = []
+        self._usage = usage   # 額度: dict 或回傳 dict 的函式; None = 不設限
+
+    def usage(self):
+        return self._usage() if callable(self._usage) else self._usage
 
     def image(self, prompt, refs, out, transparent, logs):
         out = Path(out)
@@ -122,20 +126,75 @@ class FakeCodex:
         im.save(out)
 
 
+LIMIT_PCT = float(os.environ.get("LAB_CODEX_LIMIT", "90"))
+WINDOW_NAMES = {300: "5 小時", 10080: "7 天"}
+
+
+def read_usage(sessions: Path | None = None) -> dict | None:
+    """從 codex 最新的 session 紀錄讀額度(`rate_limits`: primary = 5 小時、secondary = 7 天)。
+    回傳 {"primary": {...}, "secondary": {...}}; 讀不到回 None(不擋生圖)。"""
+    root = sessions or Path.home() / ".codex" / "sessions"
+    today = datetime.date.today()
+    files = []
+    for d in (today, today - datetime.timedelta(days=1)):
+        files += (root / f"{d:%Y}" / f"{d:%m}" / f"{d:%d}").glob("*.jsonl")
+    for f in sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:5]:
+        try:
+            lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if '"rate_limits"' not in line:
+                continue
+            try:
+                rl = (json.loads(line).get("payload") or {}).get("rate_limits") or {}
+            except ValueError:
+                continue
+            if rl.get("primary") or rl.get("secondary"):
+                return rl
+    return None
+
+
+def over_limit(usage: dict | None, limit: float = LIMIT_PCT) -> str | None:
+    """任一額度窗口 >= limit% 時回傳說明(含重置時間), 否則 None。"""
+    for key in ("primary", "secondary"):
+        w = (usage or {}).get(key) or {}
+        pct = w.get("used_percent")
+        if pct is None or pct < limit:
+            continue
+        name = WINDOW_NAMES.get(w.get("window_minutes"), f"{w.get('window_minutes')} 分鐘")
+        reset = (datetime.datetime.fromtimestamp(w["resets_at"]).strftime("%m/%d %H:%M")
+                 if w.get("resets_at") else "未知")
+        return f"codex {name}額度已用 {pct:g}%(上限設 {limit:g}%), {reset} 重置"
+    return None
+
+
 def run_jobs(codex, jobs: list[dict], logs: Path) -> None:
     """jobs: [{"prompt", "refs", "out", "transparent"}]; 已存在的輸出跳過(中斷接續不重產)。
-    LAB_CODEX_PARALLEL 張同時跑; 某張失敗時其他照樣跑完, 最後才報第一個錯。"""
+    LAB_CODEX_PARALLEL 張同時跑; 某張失敗時其他照樣跑完, 最後才報第一個錯。
+    每張開始前查 codex 額度, 5 小時或 7 天任一達 LAB_CODEX_LIMIT%(預設 90)就不再開新的, 跑完手上的後報錯停下。"""
     todo = [j for j in jobs if not Path(j["out"]).exists()]
     if not todo:
         return
     workers = max(1, int(os.environ.get("LAB_CODEX_PARALLEL", "3") or 1))
+    usage = getattr(codex, "usage", read_usage)
+    stop = []
 
     def one(j):
+        if stop:
+            return
+        why = over_limit(usage())
+        if why:
+            stop.append(why)
+            return
         codex.image(j["prompt"], j.get("refs") or [], Path(j["out"]), bool(j.get("transparent")), logs)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(one, j) for j in todo]
     errors = [f.exception() for f in futures if f.exception()]
+    if stop:
+        left = sum(1 for j in todo if not Path(j["out"]).exists())
+        raise CodexError(f"額度保護停下: {stop[0]}; 還有 {left} 張沒產, 重置後 resume 接續")
     if errors:
         raise CodexError(f"{len(errors)} 張圖沒產出; 第一個錯誤: {errors[0]}")
 
