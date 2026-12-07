@@ -352,3 +352,19 @@ def test_run_jobs_stops_at_quota(tmp_path, monkeypatch):
     with pytest.raises(CodexError, match="額度保護.*還有 3 張"):
         run_jobs(codex, jobs, tmp_path / "logs")
     assert len(codex.calls) == 1
+
+
+def test_is_transparent_allows_edge_touching_tiles(tmp_path):
+    im = Image.new("RGBA", (40, 40), (0, 0, 0, 0))
+    for x in range(40):
+        for y in range(12):
+            im.putpixel((x, y), (200, 120, 40, 255))   # 橋面貼齊上緣, 碰到上面兩角
+    im.save(tmp_path / "plank.png")
+    assert is_transparent(tmp_path / "plank.png")
+    Image.new("RGBA", (40, 40), (255, 255, 255, 255)).save(tmp_path / "white.png")
+    assert not is_transparent(tmp_path / "white.png")
+
+
+def test_wrapper_forbids_resizing():
+    from lab.codex import wrap_prompt
+    assert "do NOT resize" in wrap_prompt("x", [], Path("o.png"), True)

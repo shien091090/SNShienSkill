@@ -24,6 +24,7 @@ WRAPPER = """Use your built-in image generation tool (image_gen) to create exact
 
 After the image is generated, copy the generated PNG file to this exact path (overwrite if it exists):
 {out}
+Copy the file byte-for-byte: do NOT resize, downscale, crop, re-encode or convert it, even if the request mentions an in-game size (the pipeline scales it later; a downscaled copy is ruined).
 Do not create or modify any other files. Reply with the saved path only."""
 
 TRANSPARENT = ("The output MUST have a real transparent background (alpha channel): only the subject, no backdrop, "
@@ -50,13 +51,14 @@ def wrap_prompt(prompt: str, refs: list, out: Path, transparent: bool) -> str:
 
 
 def is_transparent(path: Path) -> bool:
-    """四角都是透明才算: 生圖工具偶爾會畫出假棋盤格或白底。"""
+    """至少一角透明才算: 生圖工具偶爾會畫出假棋盤格或白底(四角都不透明)。
+    不要求四角都透明: 要左右拼接的素材(例 橋面貼齊上緣)本來就會碰到兩個角。"""
     im = Image.open(path)
     if im.mode not in ("RGBA", "LA", "P"):
         return False
     a = im.convert("RGBA").getchannel("A")
     w, h = a.size
-    return all(a.getpixel(p) < 16 for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)))
+    return any(a.getpixel(p) < 16 for p in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)))
 
 
 def check_output(out: Path, transparent: bool) -> None:
