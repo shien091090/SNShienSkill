@@ -177,6 +177,13 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 6px}
 .opt h3{margin:0 0 8px;font-size:15px}
 .imgs{display:grid;gap:8px}
 .imgs img,.imgs canvas{display:block;width:100%;height:auto;border-radius:6px}
+.th{position:relative}.th img{max-height:240px;object-fit:contain}
+.zoom{position:absolute;top:6px;right:6px;font:inherit;font-size:13px;padding:6px 12px;min-height:32px;border:0;border-radius:999px;background:rgba(20,16,30,.78);color:#fff;cursor:pointer}
+.zoom:hover,.zoom:focus-visible{background:#c8642a;outline:none}
+#lb{position:fixed;inset:0;z-index:9;background:rgba(10,8,16,.92);display:none;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:12px}
+#lb.on{display:flex}#lb img{max-width:100%;max-height:calc(100vh - 80px);object-fit:contain;border-radius:6px}
+#lb p{color:#fff;margin:0;font-size:14px}#lb .bar{display:flex;gap:8px}
+#lb button{font:inherit;padding:8px 16px;min-height:40px;border:0;border-radius:999px;background:#fff;color:#2d2144;cursor:pointer}
 .chk{background:repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/20px 20px}
 .cap{font-size:12px;opacity:.7;margin:2px 0 0}
 .note{font-size:13px;margin-top:8px;opacity:.85}
@@ -192,19 +199,35 @@ document.querySelectorAll('canvas[data-sheet]').forEach(function(c){
   };
   img.src = c.dataset.sheet;
 });
+(function(){
+  var zs = [].slice.call(document.querySelectorAll('.zoom')), k = 0;
+  if (!zs.length) return;
+  var lb = document.createElement('div'); lb.id = 'lb';
+  lb.innerHTML = "<img alt=''><p></p><div class='bar'><button data-d='-1'>上一張</button><button data-d='0'>關閉(Esc)</button><button data-d='1'>下一張</button></div>";
+  document.body.appendChild(lb);
+  var im = lb.querySelector('img'), tx = lb.querySelector('p');
+  function show(i){ k = (i + zs.length) % zs.length; var b = zs[k]; im.src = b.previousElementSibling.src; im.className = b.previousElementSibling.className; tx.textContent = b.dataset.t + '(' + (k+1) + ' / ' + zs.length + ')'; lb.classList.add('on'); }
+  zs.forEach(function(b, i){ b.addEventListener('click', function(){ show(i); }); });
+  lb.addEventListener('click', function(ev){ var d = ev.target.dataset && ev.target.dataset.d; if (d === '0' || ev.target === lb) lb.classList.remove('on'); else if (d) show(k + (+d)); });
+  document.addEventListener('keydown', function(ev){ if (!lb.classList.contains('on')) return; if (ev.key === 'Escape') lb.classList.remove('on'); if (ev.key === 'ArrowLeft') show(k-1); if (ev.key === 'ArrowRight') show(k+1); });
+})();
 """
 
 
 def data_uri(path: Path, max_w: int = 1280) -> tuple[str, bool]:
-    """圖片縮小後內嵌: 透明圖保留 PNG, 不透明轉 JPEG(方案頁發成 Artifact, 單檔要小)。"""
+    """圖片縮小後內嵌: 透明圖轉 WebP(保留 alpha, 比 PNG 小很多), 不透明轉 JPEG(方案頁發成 Artifact, 單檔上限 16 MiB)。"""
     im = Image.open(path)
     has_alpha = im.mode in ("RGBA", "LA", "P") and im.convert("RGBA").getchannel("A").getextrema()[0] < 255
+    if has_alpha:   # 裁掉透明邊: 生圖留白不一, 不裁的話同尺寸素材的方案看起來大小不同(定案時也會裁, 見 fit_asset)
+        bbox = im.convert("RGBA").getchannel("A").getbbox()
+        if bbox:
+            im = im.convert("RGBA").crop(bbox)
     if im.width > max_w:
         im = im.resize((max_w, max(1, round(im.height * max_w / im.width))), Image.LANCZOS)
     buf = io.BytesIO()
     if has_alpha:
-        im.convert("RGBA").save(buf, "PNG", optimize=True)
-        mime = "image/png"
+        im.convert("RGBA").save(buf, "WEBP", quality=90, method=6)
+        mime = "image/webp"
     else:
         im.convert("RGB").save(buf, "JPEG", quality=84)
         mime = "image/jpeg"
@@ -223,8 +246,11 @@ def build_gallery(out: Path, title: str, hint: str, sections: list[dict]) -> Pat
                 if not Path(path).exists():
                     imgs.append(f"<p class='cap'>（缺圖 {e(Path(path).name)}）</p>")
                     continue
-                uri, alpha = data_uri(Path(path), 1280 if not it.get("small") else 512)
-                imgs.append(f"<div><img class='{'chk' if alpha else ''}' src='{uri}' alt=''>"
+                # 卡片上是縮圖(CSS 縮小), 按「放大」看同一張原尺寸; small 的素材原圖本來就不大, 上限 1024
+                uri, alpha = data_uri(Path(path), 1280 if not it.get("small") else 1024)
+                zt = e(f"{sec['title']} · {it['label']} {cap}".strip())
+                imgs.append(f"<div class='th'><img class='{'chk' if alpha else ''}' src='{uri}' alt=''>"
+                            f"<button type='button' class='zoom' data-t='{zt}'>放大</button>"
                             + (f"<p class='cap'>{e(cap)}</p>" if cap else "") + "</div>")
             sheet = it.get("sheet")
             if sheet and Path(sheet["path"]).exists():

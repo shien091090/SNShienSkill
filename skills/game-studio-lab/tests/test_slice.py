@@ -122,7 +122,7 @@ def test_gallery_embeds_images(tmp_path):
         {"label": "A", "images": [(tmp_path / "a.png", "透明"), (tmp_path / "b.png", "")]},
         {"label": "B", "sheet": {"path": tmp_path / "a.png", "frames": 4}}]}])
     html = out.read_text(encoding="utf-8")
-    assert "data:image/png;base64" in html and "data:image/jpeg;base64" in html and "data-frames='4'" in html
+    assert "data:image/webp;base64" in html and "放大" in html and "data:image/jpeg;base64" in html and "data-frames='4'" in html
 
 
 class SliceLab(Lab):
