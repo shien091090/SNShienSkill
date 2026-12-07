@@ -6,6 +6,7 @@
 """
 import filecmp
 import json
+import re
 import shutil
 from pathlib import Path
 
@@ -681,7 +682,9 @@ def add_slice_nodes(g, deps) -> str:
             raise ValueError(f"adjust/{n}/prompts.json 缺 {', '.join(miss)}")
         jobs = []
         for code in notes:
-            refs = [adir(s) / f"{code}.png"] + [current(s, c) for c in scene_codes(s)]
+            # 意見裡點名的其他素材(例「照 chest-closed 重畫」)排最前面當參考圖: 同一物件的各狀態才畫得像同一個東西
+            named = [c for c in alist if c != code and re.search(rf"(?<![\w-]){re.escape(c)}(?![\w-])", notes[code])]
+            refs = [adir(s) / f"{c}.png" for c in named] + [adir(s) / f"{code}.png"] + [current(s, c) for c in scene_codes(s)]
             if code in sheets:
                 prompt = SHEET.format(frames=sheets[code]["frames"]) + data[code]
                 transparent = True

@@ -227,9 +227,11 @@ def test_slice_full_flow(tmp_path):
 
     # 試玩後重產單一素材, 不經 RD
     rd_before = count(lab.runner, "slice-rd")
-    snap, err = lab.resume(choice="adjust", feedback=lab.write("adjust.md", "stone: 更亮\n"))
+    snap, err = lab.resume(choice="adjust", feedback=lab.write("adjust.md", "stone: 照 hero 的畫風重畫, 更亮\n"))
     assert err is None and interrupt_of(snap)["slice_step"] == "assets"
     assert (sd / "adjust" / "1" / "stone.png").exists() and count(lab.runner, "slice-rd") == rd_before
+    stone_call = [c for c in lab.codex.calls if c[0] == "stone.png"][-1]
+    assert stone_call[1][:2] == ["hero.png", "stone.png"]   # 意見點名的素材排最前面當參考圖
 
     # 動態
     snap, err = lab.resume(choice="next", feedback=str(sd / "game" / "spec.md"))
