@@ -18,7 +18,7 @@ KINDS = [("design", s) for s in ("explore", "deepen", "polish")] + [
     (k, "explore") for k in ("art", "art-fix", "rd", "rd-fix", "audio", "audio-fix", "triage", "bugfix", "review")] + [
     (k, "release") for k in ("release-game", "release-info", "release-art")] + [
     ("design", "visual"), ("visual-art", "visual"), ("design", "slice")] + [
-    (k, "slice") for k in ("slice-shots", "slice-mockup", "slice-elements", "slice-replace", "slice-hud", "slice-assets",
+    (k, "slice") for k in ("bugfix", "slice-shots", "slice-mockup", "slice-elements", "slice-replace", "slice-hud", "slice-assets",
                            "slice-asset-art", "slice-rd", "slice-anims", "slice-anim-art", "slice-adjust")]
 
 
@@ -28,3 +28,9 @@ def test_prompt_renders(kind, stage):
     left = re.findall(r"\$[a-z_]+", text)
     assert left == [], f"{kind} 還有沒填的變數: {left}"
     assert "game-studio-lab 共同守則" in text
+
+
+def test_slice_bugfix_allows_art():
+    """垂直切片修 bug 要能改 art.js(問題多半出在素材怎麼畫上畫面), 其他階段不行。"""
+    assert "可以改 `art/art.js`" in render_prompt("bugfix", {**CTX, "stage": "slice"})
+    assert "不要自己改" in render_prompt("bugfix", {**CTX, "stage": "polish"})
