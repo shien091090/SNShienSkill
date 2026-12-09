@@ -49,7 +49,7 @@ SLICE_STOPS = {
     "waiting_slice_assets": (("assets", "options_page", "batch"), {"confirm"}),
     "waiting_slice_asset_pick": (("options_page",), {"pick", "redo"}),
     "waiting_slice_anims": (("anims", "options_page", "batch"), {"confirm"}),
-    "waiting_slice_anim_pick": (("options_page",), {"pick", "redo"}),
+    "waiting_slice_anim_pick": (("options_page",), {"confirm", "pick", "redo"}),
 }
 
 

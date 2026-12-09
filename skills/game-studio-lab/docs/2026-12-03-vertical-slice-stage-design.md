@@ -67,7 +67,7 @@
  7 美術列動態清單(每項建議 序列圖 / 簡單 / 不做)
    停 waiting_slice_anims: confirm
    → 序列圖項目每項 3 個方案 → codex 生橫排影格圖
-   停 waiting_slice_anim_pick: pick / redo
+   停 waiting_slice_anim_pick: confirm / redo(序列圖只生一個方案)
  8 RD 換上序列圖 → 接合檢查
    停 waiting_feedback(stage slice): content(加內容)/ adjust / fix / release / end
  9 加內容: 設計改規格並在素材 / 動態清單追加新批次 → 5 的確認起(只處理新批次)→ 7 的確認起 → RD 實作新內容 → 試玩停點

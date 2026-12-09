@@ -176,7 +176,14 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 6px}
 .opt{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 1px 4px rgba(0,0,0,.12);min-width:0}
 .opt h3{margin:0 0 8px;font-size:15px}
 .imgs{display:grid;gap:8px}
-.imgs img,.imgs canvas{display:block;width:100%;height:auto;border-radius:6px}
+.imgs img{display:block;width:100%;height:auto;border-radius:6px}
+/* 序列圖播放器: CSS 動畫(steps)切格, 不靠 JS 計時器——嵌在 Artifact 的 iframe 裡時計時器與 rAF 都可能被瀏覽器限速 */
+.sp{width:100%;margin:0 auto;background-repeat:no-repeat;background-size:calc(var(--n)*100%) 100%;animation:spf calc(var(--n) / var(--fps,12) * 1s) steps(var(--n),jump-none) infinite}
+@keyframes spf{from{background-position-x:0%}to{background-position-x:100%}}
+.paused .sp{animation-play-state:paused}.manual .sp{animation:none}
+#pl{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;margin:0 0 8px;background:var(--card);border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
+#pl button{font:inherit;font-size:13px;padding:6px 12px;min-height:32px;border:1px solid rgba(128,128,128,.4);border-radius:999px;background:transparent;color:inherit;cursor:pointer}
+#pl button.on{background:#c8642a;border-color:#c8642a;color:#fff}#pl span{font-size:13px;opacity:.8;margin-left:6px}
 .th{position:relative}.th img{max-height:240px;object-fit:contain}
 .zoom{position:absolute;top:6px;right:6px;font:inherit;font-size:13px;padding:6px 12px;min-height:32px;border:0;border-radius:999px;background:rgba(20,16,30,.78);color:#fff;cursor:pointer}
 .zoom:hover,.zoom:focus-visible{background:#c8642a;outline:none}
@@ -190,15 +197,24 @@ h1{font-size:22px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 6px}
 """
 
 _ANIM_JS = """
-document.querySelectorAll('canvas[data-sheet]').forEach(function(c){
-  var img = new Image(), n = +c.dataset.frames, fps = +c.dataset.fps || 8, f = 0;
-  img.onload = function(){
-    var fw = img.width / n; c.width = fw; c.height = img.height;
-    var x = c.getContext('2d');
-    setInterval(function(){ x.clearRect(0,0,c.width,c.height); x.drawImage(img, f*fw, 0, fw, img.height, 0, 0, fw, img.height); f = (f+1)%n; }, 1000/fps);
-  };
-  img.src = c.dataset.sheet;
-});
+(function(){
+  var sps = [].slice.call(document.querySelectorAll('.sp'));
+  if (!sps.length) return;
+  var bar = document.createElement('div'); bar.id = 'pl'; var k = 0, root = document.documentElement, b = document.body;
+  bar.innerHTML = "<span>速度</span>" + [6, 8, 12, 16, 24].map(function(f){ return "<button data-fps='" + f + "'" + (f === 12 ? " class='on'" : "") + ">" + f + " 格/秒</button>"; }).join('')
+    + "<span>|</span><button data-a='pause'>暫停</button><button data-a='prev'>上一格</button><button data-a='next'>下一格</button>";
+  var main = document.querySelector('main'); main.insertBefore(bar, main.children[2] || null);
+  function step(d){ b.classList.add('manual'); k += d;
+    sps.forEach(function(s){ var n = +s.style.getPropertyValue('--n'), f = ((k % n) + n) % n; s.style.backgroundPositionX = (f / (n - 1) * 100) + '%'; }); }
+  bar.addEventListener('click', function(ev){
+    var t = ev.target, f = t.dataset.fps, a = t.dataset.a;
+    if (f) { root.style.setProperty('--fps', f); [].forEach.call(bar.querySelectorAll('[data-fps]'), function(x){ x.classList.toggle('on', x === t); }); }
+    if (a === 'pause') { var p = b.classList.contains('paused') || b.classList.contains('manual');
+      b.classList.remove('manual'); sps.forEach(function(s){ s.style.backgroundPositionX = ''; });
+      b.classList.toggle('paused', !p); t.textContent = p ? '暫停' : '播放'; t.classList.toggle('on', !p); }
+    if (a === 'prev' || a === 'next') { step(a === 'next' ? 1 : -1); var pb = bar.querySelector("[data-a='pause']"); pb.textContent = '播放'; pb.classList.add('on'); }
+  });
+})();
 (function(){
   var zs = [].slice.call(document.querySelectorAll('.zoom')), k = 0;
   if (!zs.length) return;
@@ -214,11 +230,11 @@ document.querySelectorAll('canvas[data-sheet]').forEach(function(c){
 """
 
 
-def data_uri(path: Path, max_w: int = 1280) -> tuple[str, bool]:
+def data_uri(path: Path, max_w: int = 1280, crop: bool = True) -> tuple[str, bool]:
     """圖片縮小後內嵌: 透明圖轉 WebP(保留 alpha, 比 PNG 小很多), 不透明轉 JPEG(方案頁發成 Artifact, 單檔上限 16 MiB)。"""
     im = Image.open(path)
     has_alpha = im.mode in ("RGBA", "LA", "P") and im.convert("RGBA").getchannel("A").getextrema()[0] < 255
-    if has_alpha:   # 裁掉透明邊: 生圖留白不一, 不裁的話同尺寸素材的方案看起來大小不同(定案時也會裁, 見 fit_asset)
+    if has_alpha and crop:   # 裁掉透明邊(序列圖不裁: 裁了每格切點會跑掉): 生圖留白不一, 不裁的話同尺寸素材的方案看起來大小不同(定案時也會裁, 見 fit_asset)
         bbox = im.convert("RGBA").getchannel("A").getbbox()
         if bbox:
             im = im.convert("RGBA").crop(bbox)
@@ -254,9 +270,12 @@ def build_gallery(out: Path, title: str, hint: str, sections: list[dict]) -> Pat
                             + (f"<p class='cap'>{e(cap)}</p>" if cap else "") + "</div>")
             sheet = it.get("sheet")
             if sheet and Path(sheet["path"]).exists():
-                uri, _ = data_uri(Path(sheet["path"]), 2048)
-                imgs.append(f"<canvas class='chk' data-sheet='{uri}' data-frames='{sheet['frames']}' data-fps='8'></canvas>"
-                            "<p class='cap'>播放中(8 格 / 秒)</p>")
+                uri, _ = data_uri(Path(sheet["path"]), 2048, crop=False)
+                with Image.open(sheet["path"]) as im:
+                    fw, fh = im.width // sheet["frames"], im.height
+                # 棋盤格底放外層: .chk 的 background 簡寫會蓋掉播放器的 background-size
+                imgs.append(f"<div class='chk' style='border-radius:6px'><div class='sp' style=\"--n:{sheet['frames']};"
+                            f"aspect-ratio:{fw}/{fh};max-width:{round(360 * fw / fh)}px;background-image:url('{uri}')\"></div></div>")
             note = f"<p class='note'>{e(it['note'])}</p>" if it.get("note") else ""
             cards.append(f"<div class='opt'><h3>{e(it['label'])}</h3><div class='imgs'>{''.join(imgs)}</div>{note}</div>")
         parts.append(f"<h2>{e(sec['title'])}</h2><div class='row' style='--min:{sec.get('min', 360)}px'>{''.join(cards)}</div>")
@@ -292,12 +311,21 @@ def set_manifest(assets_dir: Path, code: str, entry: dict) -> None:
     write_manifest(assets_dir)
 
 
-def fit_sheet(src: Path, dest: Path, frames: int, frame_h: int, scale: float = 2.0) -> tuple[int, int]:
-    """序列圖: 整條等比縮到單格高不超過遊戲高度 × scale; 不裁邊(裁了格子會對不齊)。回傳單格尺寸。"""
+def fit_sheet(src: Path, dest: Path, frames: int, frame_h: int, frame_w: int | None = None,
+              scale: float = 2.0) -> tuple[int, int]:
+    """序列圖: 整條等比縮小, 但每格裡角色實際畫到的範圍(不透明內容)至少保留遊戲顯示尺寸 × scale; 不裁邊(裁了格子會對不齊)。
+    以格高為準會糊: 生圖每格四周留白很多, 格高縮到遊戲高度 × 2 時角色本身只剩幾十 px, 遊戲裡再放大就糊了。回傳單格尺寸。"""
     im = Image.open(src).convert("RGBA")
-    limit = max(1, int(frame_h * scale))
-    if im.height > limit:
-        im = im.resize((max(frames, round(im.width * limit / im.height)), limit), Image.LANCZOS)
+    fw0 = max(1, im.width // frames)
+    boxes = [b for b in (im.crop((i * fw0, 0, (i + 1) * fw0, im.height)).getchannel("A")
+                         .point(lambda a: 255 if a > 128 else 0).getbbox() for i in range(frames)) if b]
+    if boxes:
+        ch, cw = max(b[3] - b[1] for b in boxes), max(b[2] - b[0] for b in boxes)
+        r = max(frame_h * scale / ch, frame_w * scale / cw if frame_w else 0)
+    else:
+        r = frame_h * scale / im.height
+    if r < 1:
+        im = im.resize((max(frames, round(im.width * r)), max(1, round(im.height * r))), Image.LANCZOS)
     w = im.width - im.width % frames   # 寬度整除影格數
     if w != im.width:
         im = im.crop((0, 0, w, im.height))

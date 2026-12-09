@@ -109,6 +109,17 @@ def test_fit_sheet_keeps_frames(tmp_path):
     assert fh == 80 and Image.open(tmp_path / "o.png").width == fw * 5
 
 
+def test_fit_sheet_keeps_content_resolution(tmp_path):
+    """每格留白多時不能照格高縮: 角色內容要保留遊戲尺寸 × 2(否則遊戲裡放大就糊)。"""
+    src = tmp_path / "s.png"
+    im = Image.new("RGBA", (1200, 400), (0, 0, 0, 0))
+    for i in range(6):
+        im.paste((200, 100, 50, 255), (i * 200 + 70, 250, i * 200 + 130, 330))   # 每格 60×80 的角色
+    im.save(src)
+    fw, fh = fit_sheet(src, tmp_path / "o.png", 6, 32, 48)   # 遊戲畫 48×32: 寬要 ≥ 96, 已超過原圖, 不縮
+    assert (fw, fh) == (200, 400)
+
+
 def test_manifest_js(tmp_path):
     set_manifest(tmp_path, "hero", {"src": "assets/hero.png", "w": 40, "h": 40})
     js = (tmp_path / "manifest.js").read_text(encoding="utf-8")
@@ -122,7 +133,7 @@ def test_gallery_embeds_images(tmp_path):
         {"label": "A", "images": [(tmp_path / "a.png", "透明"), (tmp_path / "b.png", "")]},
         {"label": "B", "sheet": {"path": tmp_path / "a.png", "frames": 4}}]}])
     html = out.read_text(encoding="utf-8")
-    assert "data:image/webp;base64" in html and "放大" in html and "data:image/jpeg;base64" in html and "data-frames='4'" in html
+    assert "data:image/webp;base64" in html and "放大" in html and "data:image/jpeg;base64" in html and "--n:4" in html
 
 
 class SliceLab(Lab):
@@ -239,7 +250,7 @@ def test_slice_full_flow(tmp_path):
     assert err is None and v["kind"] == "waiting_slice_anims" and "hero-run" in Path(v["options_page"]).read_text(encoding="utf-8")
     snap, err = lab.resume(choice="confirm")
     assert err is None and interrupt_of(snap)["kind"] == "waiting_slice_anim_pick"
-    snap, err = lab.resume(choice="pick", feedback=lab.write("pick-anims.md", "hero-run: B\n"))
+    snap, err = lab.resume(choice="confirm")   # 序列圖只生一個方案, 全部採用
     v = interrupt_of(snap)
     assert err is None and v["kind"] == "waiting_feedback" and v["slice_step"] == "anim"
     manifest = json.loads((assets / "manifest.json").read_text(encoding="utf-8"))
@@ -368,3 +379,18 @@ def test_is_transparent_allows_edge_touching_tiles(tmp_path):
 def test_wrapper_forbids_resizing():
     from lab.codex import wrap_prompt
     assert "do NOT resize" in wrap_prompt("x", [], Path("o.png"), True)
+
+
+def test_gallery_sheet_not_cropped(tmp_path):
+    """序列圖內嵌時不裁透明邊: 裁了整條變窄, 除以影格數後每格切點會跑掉。"""
+    import base64
+    import io
+    import re
+    im = Image.new("RGBA", (400, 100), (0, 0, 0, 0))
+    im.paste((255, 0, 0, 255), (30, 20, 370, 80))
+    im.save(tmp_path / "s.png")
+    out = tmp_path / "p.html"
+    build_gallery(out, "t", "n", [{"title": "x", "items": [{"label": "A", "sheet": {"path": tmp_path / "s.png", "frames": 4}}]}])
+    uri = re.search(r"url\('data:image/\w+;base64,([^']+)'\)", out.read_text(encoding="utf-8")).group(1)
+    assert Image.open(io.BytesIO(base64.b64decode(uri))).size == (400, 100)
+    assert "steps(var(--n)" in out.read_text(encoding="utf-8")   # CSS 動畫切格, 不靠會被 iframe 限速的計時器

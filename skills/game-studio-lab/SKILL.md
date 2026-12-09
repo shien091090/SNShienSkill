@@ -110,7 +110,7 @@ cd ~/.claude/skills/game-studio-lab && .venv/Scripts/python -m lab <子指令> .
 | `waiting_slice_assets` | `assets` 素材清單(開頭有總數與保留程式繪製的項目)、`options_page` 清單頁 | `confirm`(不帶檔) |
 | `waiting_slice_asset_pick` | 「多」方案素材各 3 個 | `pick` / `redo` |
 | `waiting_slice_anims` | `anims` 動態清單、`options_page` 清單頁 | `confirm`(不帶檔) |
-| `waiting_slice_anim_pick` | 序列圖動態各 3 個方案(自動播放) | `pick` / `redo` |
+| `waiting_slice_anim_pick` | 序列圖動態各 1 個方案(自動播放) | `confirm`(全部採用, 不帶檔)/ `redo`(只列要重做的, 「代號: 意見」) |
 
 - `waiting_slice_elements` 選 `replace` 後: 換元素方案(含整個畫面的預覽)→ 挑 → 挑中的預覽成為新示意圖(同一場景混搭不同方案代號時才另外合成)→ 回到同一停點, 可再換別的, 都滿意才 `confirm`
 - `waiting_slice_assets` / `waiting_slice_anims`: 先把 `options_page` 清單頁發成 Artifact 給使用者(每項的多 / 單或做法都在上面, 只在對話裡挑重點講使用者會找不到完整清單), 再用白話摘要(總數、哪些是「多」、哪些維持程式畫; 動態每項的做法與影格), 說明生圖成本(素材每張約一次生圖, 「多」是三次)。使用者要改「方案: 多 / 單」「做法」或增刪就**直接改那份 md**(格式見檔內), 再 `confirm`

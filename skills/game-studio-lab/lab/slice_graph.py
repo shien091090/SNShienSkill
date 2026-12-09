@@ -52,7 +52,9 @@ FOLLOW = ("Follow the exact design of the subject in the LAST reference image: s
           "costume, accessories and details. Only change what this request asks for (pose, state or part). If the text below "
           "conflicts with that design, the last reference image wins.\n")
 SHEET = ("A horizontal sprite-sheet strip of exactly {frames} animation frames of equal width placed side by side in one "
-         "row (no gaps, no borders, no frame numbers), the same character size and the same ground line in every frame. ")
+         "row (no gaps, no borders, no frame numbers), the same character size and the same ground line in every frame. "
+         "The anchor part stays at exactly the same position inside every frame (feet on the ground, roots of a plant, "
+         "the grip on a ceiling, or the body center of a flyer); only the moving parts change. ")
 
 
 def sdir(s) -> Path:
@@ -623,23 +625,24 @@ def add_slice_nodes(g, deps) -> str:
             redo = json.loads(read_text(nd / "redo.json")) if (nd / "redo.json").exists() else {}
             deps.runner.run("slice-anim-art", ctx(s, items=json.dumps(todo, ensure_ascii=False),
                                                   notes=json.dumps({c: redo[c] for c in todo if c in redo}, ensure_ascii=False)))
-        data = option_prompts(read_json(prompts, "動態 prompt"), [a["code"] for a in items], lambda c: OPTION_IDS)
+        # 序列圖各方案只差在動作詮釋, 試下來看不出差別, 所以只生一個方案(仍先發方案頁給使用者看)
+        data = option_prompts(read_json(prompts, "動態 prompt"), [a["code"] for a in items], lambda c: ("A",))
         jobs = [{"prompt": SHEET.format(frames=a["frames"]) + pr,
                  "refs": [adir(s) / f"{a['asset']}.png"] + [current(s, c) for c in scene_codes(s)],
                  "out": nd / "options" / f"{a['code']}-{i}.png", "transparent": True}
                 for a in items for i, pr in data[a["code"]].items()]
         gen(s, jobs)
-        build_gallery(page(s, "anims"), "動態方案", "每個方案自動播放。回覆例「ram-walk: B」; 不喜歡就「ram-walk: 意見」重做。",
+        build_gallery(page(s, "anims"), "動態方案", "每個動態自動播放。都可以就全部採用; 不喜歡的回「ram-walk: 意見」重做。",
                       [{"title": f"{a['name']}({a['code']}, {a['frames']} 格)", "min": 240,
-                        "items": [{"label": f"方案 {i}", "sheet": {"path": nd / "options" / f"{a['code']}-{i}.png",
-                                                                   "frames": a["frames"]}} for i in OPTION_IDS]}
+                        "items": [{"label": "動態", "sheet": {"path": nd / "options" / f"{a['code']}-A.png",
+                                                              "frames": a["frames"]}}]}
                        for a in items])
         status(s, "垂直切片: 等使用者挑動態")
         return Command(goto="slice_anims_pick")
 
     def finalize_sheet(s, a: dict, src: Path):
         size = next(x["size"] for x in assets(s) if x["code"] == a["asset"])
-        fw, fh = fit_sheet(src, adir(s) / f"{a['code']}.png", a["frames"], size[1])
+        fw, fh = fit_sheet(src, adir(s) / f"{a['code']}.png", a["frames"], size[1], size[0])
         set_manifest(adir(s), a["code"], {"src": f"assets/{a['code']}.png", "frames": a["frames"], "fw": fw, "fh": fh,
                                           "asset": a["asset"], "w": size[0], "h": size[1]})
 
@@ -647,7 +650,7 @@ def add_slice_nodes(g, deps) -> str:
         nd, items = sdir(s) / "anims", batch_sheets(s)
         codes = [a["code"] for a in items]
         ans = interrupt({"kind": "waiting_slice_anim_pick", "options_page": str(page(s, "anims"))})
-        text = read_text(ans["feedback"])
+        text = read_text(ans["feedback"]) if ans["choice"] != "confirm" else ""
         if ans["choice"] == "redo":
             redo = parse_visual_pick(text, codes, redo=True)
             data = json.loads(read_text(nd / "prompts.json"))
@@ -660,7 +663,8 @@ def add_slice_nodes(g, deps) -> str:
             (nd / "prompts.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             (nd / "redo.json").write_text(json.dumps(notes, ensure_ascii=False, indent=1), encoding="utf-8")
             return Command(goto="slice_anims_art")
-        picks = parse_visual_pick(text, codes)
+        # confirm = 全部採用唯一的方案 A; pick 留給舊進度(當時每個動態有 3 個方案)
+        picks = parse_visual_pick(text, codes) if ans["choice"] == "pick" else {c: {"id": "A"} for c in codes}
         for a in items:
             finalize_sheet(s, a, nd / "options" / f"{a['code']}-{picks[a['code']]['id']}.png")
         return after_anims(s)

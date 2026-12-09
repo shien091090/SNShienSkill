@@ -229,7 +229,7 @@ class FakeRunner:
 
     def _slice_anim_art(self, ctx, broken):
         self._merge(Path(ctx["slice_dir"]) / "anims" / "prompts.json",
-                    {c: {i: f"{c} {i}" for i in "ABC"} for c in json.loads(ctx["items"])})
+                    {c: {"A": f"{c} A"} for c in json.loads(ctx["items"])})
 
     def _slice_adjust(self, ctx, broken):
         self._merge(Path(ctx["adjust_dir"]) / "prompts.json", {c: f"adjust {c}" for c in json.loads(ctx["items"])})
