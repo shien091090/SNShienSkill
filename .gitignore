@@ -61,3 +61,10 @@ __pycache__/
 
 # standpower 安裝包(start.exe)裝進來的 skill, 原始碼在 lobby-agent-client, 只留本機
 /skills/standpower/
+
+# 自製小工具(任務板子等), 各工具的 node_modules 每台機器自己 npm install
+!/tools/
+!/tools/**
+/tools/*/node_modules/
+/tools/*/dist/
+/tools/*/.superpowers/
