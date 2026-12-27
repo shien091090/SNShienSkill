@@ -172,6 +172,18 @@ export function toGauges(rateLimits: SessionRateLimit[], context: SessionContext
   return list.sort((a, b) => rank(a.label) - rank(b.label))
 }
 
+// 額度存進外掛存檔(~/.claude/plugins/store/dashboard_*.json 的 usage), 讓長任務的 AI 讀得到要不要停
+const USAGE_KEY = 'usage'
+export function toUsageRecord(rateLimits: SessionRateLimit[], now: number): Record<string, unknown> {
+  const record: Record<string, unknown> = { updatedAt: new Date(now).toISOString() }
+  for (const r of rateLimits) record[r.kind] = { percentUsed: r.percentUsed, resetsAt: r.resetsAt ?? null }
+  return record
+}
+async function saveUsage($: EngineInterface, rateLimits: SessionRateLimit[]): Promise<void> {
+  if (rateLimits.length === 0) return
+  await $.store.set(USAGE_KEY, toUsageRecord(rateLimits, Date.now()))
+}
+
 // 剩餘血量: 100 - 已用, 夾在 0~100
 export function hp(used: number): number {
   return Math.max(0, Math.min(100, 100 - used))
@@ -459,6 +471,7 @@ export const register: Register = on => {
     const result = await next(e)
     const u = await $.session.usage()
     await update($, gauges, () => toGauges(u.rateLimits, u.context))
+    await saveUsage($, u.rateLimits)
     await update($, cost, () => u.cost?.usd ?? null)
     await refreshModel($)
     await refreshUnityProject($)
@@ -565,6 +578,7 @@ export const register: Register = on => {
 
   on('session.measure', async ($, e, next) => {
     await update($, gauges, () => toGauges(e.rateLimits, e.context))
+    await saveUsage($, e.rateLimits)
     await update($, cost, () => e.cost?.usd ?? null)
     await refreshModel($)
     return next(e)

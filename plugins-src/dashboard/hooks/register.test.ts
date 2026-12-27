@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import { folderName, taskSummary, toastText } from './notify'
 import { addTodo, parseTodos, removeTodo, todayText } from './todo'
-import { isRemoteDisconnectRow, isUnityRootNotification, latestTitle, strWidth, fmtTokens, hp, hpColor, infoText, layout, MODEL_OPTIONS, pctText, prettyModel, QUICK_ACTIONS, resetText, SAVE_STATE_PROMPT, SEP, shimmer, spinnerAt, toGauges, unityProjectFromText } from './register'
+import { isRemoteDisconnectRow, isUnityRootNotification, latestTitle, strWidth, fmtTokens, hp, hpColor, infoText, layout, MODEL_OPTIONS, pctText, prettyModel, QUICK_ACTIONS, resetText, SAVE_STATE_PROMPT, SEP, shimmer, spinnerAt, toGauges, toUsageRecord, unityProjectFromText } from './register'
 
 const sample = toGauges(
   [
@@ -431,4 +431,19 @@ test('Unity 沒開專案、呼叫失敗、或格式不對都回 null', () => {
   expect(unityProjectFromText(JSON.stringify({ success: false }))).toBeNull()
   expect(unityProjectFromText(JSON.stringify({ success: true, data: {} }))).toBeNull()
   expect(unityProjectFromText('不是 JSON')).toBeNull()
+})
+
+test('額度存檔: 每種額度存已用%與重置時間, 附更新時間', () => {
+  const record = toUsageRecord(
+    [
+      { kind: 'five_hour', percentUsed: 40, resetsAt: '2026-10-04T18:00:00' },
+      { kind: 'seven_day', percentUsed: 10, resetsAt: '2026-10-09T08:00:00' },
+    ],
+    Date.UTC(2026, 9, 4, 10, 0, 0),
+  )
+  expect(record).toEqual({
+    updatedAt: '2026-10-04T10:00:00.000Z',
+    five_hour: { percentUsed: 40, resetsAt: '2026-10-04T18:00:00' },
+    seven_day: { percentUsed: 10, resetsAt: '2026-10-09T08:00:00' },
+  })
 })
